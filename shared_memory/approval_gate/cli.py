@@ -43,11 +43,17 @@ def command_list(config: Config) -> int:
     if not proposals:
         sys.stdout.write("No pending proposals.\n")
         return 0
-    for proposal in sorted(proposals, key=lambda p: p["created_at"]):
+    for proposal in sorted(proposals, key=lambda p: str(p.get("created_at"))):
         state = proposal["status"]
-        if state == "pending" and expired(proposal):
-            state = "EXPIRED"
-        sys.stdout.write(f"{proposal['id']}  {proposal['project']}  {state}  expires {proposal['expires_at']}\n")
+        if state == "pending":
+            try:
+                if expired(proposal):
+                    state = "EXPIRED"
+            except ProposalError:
+                state = "INVALID"
+        sys.stdout.write(
+            f"{proposal.get('id')}  {proposal.get('project')}  {state}  expires {proposal.get('expires_at')}\n"
+        )
     return 0
 
 

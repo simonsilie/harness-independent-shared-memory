@@ -13,6 +13,7 @@ from typing import Any, Iterator
 
 from . import ProposalError
 from .config import Config
+from .native import warn
 from .writes import ProjectListing, effective_metadata, pin_durable_target
 
 
@@ -73,17 +74,24 @@ def save_proposal(config: Config, proposal: dict[str, Any]) -> None:
 def load_proposal(config: Config, proposal_id: str) -> dict[str, Any]:
     path = _proposal_path(config, proposal_id)
     try:
-        return json.loads(path.read_text())
+        proposal = json.loads(path.read_text())
     except FileNotFoundError as error:
         raise ProposalError(f"Unknown proposal: {proposal_id}") from error
-    except (OSError, json.JSONDecodeError) as error:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise ProposalError(f"Unreadable proposal {proposal_id}: {error}") from error
+    if not isinstance(proposal, dict):
+        raise ProposalError(f"Unreadable proposal {proposal_id}: not a JSON object")
+    return proposal
 
 
 def list_proposals(config: Config) -> list[dict[str, Any]]:
     proposals = []
     for path in sorted(config.proposals_dir.glob("*.json")):
-        proposals.append(load_proposal(config, path.stem))
+        try:
+            proposals.append(load_proposal(config, path.stem))
+        except ProposalError as error:
+            # One damaged file must not block every durable write and the owner's listing.
+            warn(f"Skipping {error}")
     return proposals
 
 
@@ -112,10 +120,13 @@ def create_or_reuse(
             if (
                 proposal.get("status") == "pending"
                 and proposal.get("project_external_id") == arguments["project"]
-                and not expired(proposal, now=current_time)
                 and json.dumps(proposal.get("arguments"), sort_keys=True) == payload
             ):
-                return proposal, False
+                try:
+                    if not expired(proposal, now=current_time):
+                        return proposal, False
+                except ProposalError as error:
+                    warn(f"Not reusing proposal: {error}")
         expires = current_time + timedelta(hours=config.ttl_hours)
         proposal = {
             "id": uuid.uuid4().hex,

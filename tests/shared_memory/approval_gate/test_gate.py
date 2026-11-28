@@ -372,6 +372,33 @@ def test_invalid_expiry_is_reported():
         expired({"id": "broken"})
 
 
+@pytest.mark.parametrize("damage", ["{not json", "[]", b"\xff"])
+def test_damaged_proposal_does_not_block_new_proposals(tmp_path, damage) -> None:
+    config = make_config(tmp_path, ["unused"])
+    broken = config.proposals_dir / "broken.json"
+    broken.write_bytes(damage if isinstance(damage, bytes) else damage.encode())
+    args = {"content": DURABLE, "project": "personal", "identifier": "decision.md"}
+
+    proposal, created = create_or_reuse(config, args, LISTING)
+
+    assert created
+    assert list_proposals(config) == [proposal]
+    assert cli.command_list(config) == 0
+
+
+def test_pending_proposal_with_invalid_expiry_is_not_reused(tmp_path, capsys) -> None:
+    config = make_config(tmp_path, ["unused"])
+    args = {"content": DURABLE, "project": "personal", "identifier": "decision.md"}
+    proposal, _ = create_or_reuse(config, args, LISTING)
+    save_proposal(config, {**proposal, "expires_at": "never"})
+
+    fresh, created = create_or_reuse(config, args, LISTING)
+
+    assert created and fresh["id"] != proposal["id"]
+    assert cli.command_list(config) == 0
+    assert f"{proposal['id']}  personal  INVALID" in capsys.readouterr().out
+
+
 def test_integration_audit_log_is_jsonl(tmp_path, native):
     config = make_config(tmp_path, native[0])
     audit(config, "first", proposal_id="a")
