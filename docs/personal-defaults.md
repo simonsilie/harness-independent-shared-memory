@@ -14,7 +14,5 @@ they conflict with a default.
 
 The disposable verification confirmed scoped recall and project-rule
 precedence. It also showed that checking the answer matters independently of
-checking which notes the client read. When launching OpenCode in a selected
-checkout, the [runner](../evaluation/clients/behavior.py) aligns `PWD` with
-the subprocess working directory. Keep approved personal notes, their
+checking which notes the client read. Keep approved personal notes, their
 identifiers and raw verification evidence local.

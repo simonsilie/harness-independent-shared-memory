@@ -27,9 +27,7 @@
 
 ## Running tests
 
-Tests live in `tests/`, mirroring the active `shared_memory/` and `evaluation/`
-responsibilities. Historical workflow tests are retained only at the archive
-revision documented in [the custom-code decision](archive/custom-code-decision.md).
+Tests live in `tests/`, mirroring the `shared_memory/` packages.
 Pytest uses importlib collection and the repository root as its Python path,
 so tests do not depend on source and test files sharing a directory.
 

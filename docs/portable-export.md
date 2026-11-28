@@ -47,15 +47,10 @@ the result independently with a generic Markdown/YAML reader. The [integration
 test](../tests/shared_memory/ops/test_export_integration.py) in this repository builds a
 synthetic two-project store with active, expired and archived notes, runs the
 same command and reads the bundles without importing Basic Memory. It runs from
-a fresh checkout and commits no memory content. The earlier one-off script and
-its productive evidence remain private under `.state/portable-export/`. Take a
+a fresh checkout and commits no memory content. Take a
 new export after meaningful memory changes; there is no scheduler.
 
-## Verification evidence
-
-The export verification confirmed that each bundle passed `okf check`, that
-project associations were preserved and that the live store was unchanged.
-Detailed export evidence stays with the local verification run.
+## Tests
 
 The [integration test](../tests/shared_memory/ops/test_export_integration.py) uses disposable
 projects with active, expired and archived handovers alongside durable notes.

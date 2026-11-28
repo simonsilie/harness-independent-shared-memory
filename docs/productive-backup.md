@@ -1,10 +1,8 @@
-# Productive backup and restoration
+# Backup and restoration
 
-On 18 November 2026, the actual `$HOME/SharedMemory` store was backed up to
-`$HOME/SharedMemoryBackups/20261118T063700Z` and restored independently at
-`$HOME/SharedMemoryRecovery/20261118T063700Z`. Both destinations are outside
-repositories and indexed note roots. The live store and client configuration
-were unchanged. This implements the local recovery requirement in
+Back up the store to a destination outside repositories and indexed note roots,
+and restore into a separate directory. This implements the local recovery
+requirement in
 [ADR 0006](adr/0006-local-memory-outside-version-control.md); portable export
 is covered separately in [portable export](portable-export.md).
 
@@ -117,12 +115,7 @@ Indexing refreshes technical database timestamps, including
 counters and authored lifecycle metadata such as `last_activity`. Activate a
 recovered store by pointing clients at the restored configuration.
 
-## Verification evidence
-
-The recovery drill restored an isolated copy. It verified project associations,
-note contents, checksums, lifecycle metadata and the observation log. Native
-reindexing rebuilt text search, and the backup still matched its manifest after
-verification. Keep snapshot identifiers and detailed results with the backup.
+## Tests
 
 [Isolated integration tests](../tests/shared_memory/ops/test_recovery_integration.py)
 cover active and archived fixtures, WAL-only committed data and two successive
@@ -131,16 +124,3 @@ restore destinations. The approval-state cases retain the audit log and terminal
 proposals, close a pending proposal as `closed_by_recovery`, and confirm that
 neither it nor an `outcome_unknown` proposal reaches confirmation after recovery.
 Resubmitting the same write creates a new proposal instead of reusing either one.
-
-The first drill exposed two constraints, with its artifacts retained alongside
-the final run: full native indexing updates technical timestamps, and a WAL-mode
-backup could acquire mutable sidecars during inspection. The final implementation
-closes database connections and converts the snapshot to rollback-journal mode;
-the WAL regression covers repeated inspection/restoration without changing the
-backup. Failed-drill artifacts stay with the local verification evidence.
-
-Final repository checks passed: 91 isolated tests and 24 integration tests
-(including the five new recovery cases), plus 31 subtests; Ruff lint/format,
-Pyrefly and `git diff --check` passed. The first integration run had three
-sandbox denials for local TCP binding; the complete rerun with local ports
-available passed without code changes to those tests.
