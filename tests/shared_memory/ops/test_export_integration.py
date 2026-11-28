@@ -149,6 +149,7 @@ def activity(meta: dict) -> datetime:
     return datetime.fromisoformat(meta["last_activity"].replace("Z", "+00:00"))
 
 
+# Runs in a fresh process: comparing sys.modules in pytest misses modules it already imported.
 READER_SCRIPT = """
 import json
 import sys

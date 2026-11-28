@@ -10,4 +10,4 @@ read-only recall experiment.
 Use the official Basic Memory wheel. The MCP approval gate controls project
 creation independently of the search runtime. Historical text-only checks can be
 reproduced from the revision recorded in the
-[model-free operation report](../archive/model-free-operation.md).
+[model-free operation report](https://github.com/simonsilie/harness-independent-shared-memory/blob/0825c022482c2b91a638c9301de64825209350b7/docs/archive/model-free-operation.md).

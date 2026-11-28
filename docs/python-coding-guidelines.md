@@ -25,11 +25,14 @@
   - Use fixed seeds for tests involving random behavior.
   - Real external service calls are only allowed in explicit integration tests.
 
+## Integration testing
+
+- Verify a stdio write gate by sending the request through the actual proxy to a disposable native store and asserting the resulting store state. Check Markdown only after the native process has exited.
+- Set a deadline for each expected stdio reply, and terminate and reap the child on timeout. A live child can keep stdout open without replying.
+
 ## Running tests
 
-Tests live in `tests/`, mirroring the active `shared_memory/` and `evaluation/`
-responsibilities. Historical workflow tests are retained only at the archive
-revision documented in [the custom-code decision](archive/custom-code-decision.md).
+Tests live in `tests/`, mirroring the `shared_memory/` packages.
 Pytest uses importlib collection and the repository root as its Python path,
 so tests do not depend on source and test files sharing a directory.
 

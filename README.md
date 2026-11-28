@@ -147,15 +147,10 @@ client to find it. For daily use, give each client the
 [same recall and write instructions](docs/client-connections.md#tool-surface-and-instructions)
 and the [handover lifecycle rules](docs/shared-memory-lifecycle.md).
 
-In this checkout, `shared-memory-mcp` also starts the gate. When upgrading an
-existing installation, switch and verify all direct MCP entries before
-installing the official wheel. [Launcher migration](docs/client-connections.md#migrate-to-the-official-wheel)
+## Architecture
 
-## Architecture and evaluation
-
-The repository includes a separate read-only corpus and runners for Codex,
-OpenCode and Claude Code. They verify which memory tools each client used, which
-notes it retrieved and read, and whether the corpus was left intact.
-[Repository architecture](docs/repository-architecture.md) ·
-[Architecture roadmap](docs/roadmap.md) ·
-[Recorded recall results](docs/archive/evaluation-results.md)
+`shared_memory/approval_gate/` holds the MCP proxy and owner approval CLI, and
+`shared_memory/ops/` holds `memory-ops`. Tests in `tests/` mirror both packages.
+The earlier recall evaluation and its records remain in the Git history.
+[Component diagram](docs/component-diagram.md) ·
+[Decision records](docs/adr/)
