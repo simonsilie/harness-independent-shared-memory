@@ -175,6 +175,7 @@ def resolve_project(project: str, listing: ProjectListing) -> tuple[ProjectEntry
         if not matches:
             token = generate_permalink(project)
             matches = [entry for entry in projects if token in _permalinks(entry)]
+    # BASIC_MEMORY_MCP_PROJECT can take precedence over an explicit UUID in the native session.
     if len(matches) != 1 or (listing.get("constrained_project") and len(projects) != 1):
         raise ProposalError(f"Cannot unambiguously resolve project {project!r} in this session.")
     return matches[0], by_id

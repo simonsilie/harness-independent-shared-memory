@@ -168,6 +168,7 @@ async def _run_proxy(config: Config, config_path: Path) -> int:
                         await emit(tool_response(message, "Tool is not allowed by the approval gate", is_error=True))
                         continue
                     name = params["name"]
+                    # Basic Memory 1.0.0 also creates projects through bm_project.
                     if name == "bm_project":
                         arguments = params.get("arguments")
                         if not isinstance(arguments, dict) or arguments.get("command") not in ("list", "recent"):

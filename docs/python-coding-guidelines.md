@@ -25,6 +25,11 @@
   - Use fixed seeds for tests involving random behavior.
   - Real external service calls are only allowed in explicit integration tests.
 
+## Integration testing
+
+- Verify a stdio write gate by sending the request through the actual proxy to a disposable native store and asserting the resulting store state. Check Markdown only after the native process has exited.
+- Set a deadline for each expected stdio reply, and terminate and reap the child on timeout. A live child can keep stdout open without replying.
+
 ## Running tests
 
 Tests live in `tests/`, mirroring the `shared_memory/` packages.
