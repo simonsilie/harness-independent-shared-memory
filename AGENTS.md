@@ -52,6 +52,10 @@ others.
   that reaches the model, add an `@ai-sdk/openai-compatible` provider whose
   `baseURL` points at a logging proxy in front of Ollama's `/v1` endpoint, and
   record the tool names of each chat request.
+- Put the global OpenCode 2.4.1 configuration in
+  `~/.config/opencode/opencode.jsonc`, then run `opencode mcp list` from another
+  directory and check that `basic_memory` is connected. On 28 November 2026,
+  the same snippet in `opencode.json` reported "No MCP servers configured".
 - Match real-client tool responses by call ID or exact arguments rather than
   transcript position: parallel calls can complete out of order. The protected
   eligibility probe observed OpenCode's second search finishing before its first
