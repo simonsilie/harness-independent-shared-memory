@@ -254,6 +254,95 @@ def test_round_trip_preserves_unicode_line_separator_in_audit_record(store, tmp_
     assert (target / "approval-audit.jsonl").read_bytes() == config.audit_log.read_bytes()
 
 
+@pytest.mark.parametrize("selection", ["default", "flag", "env"])
+def test_backup_uses_the_gate_configuration(store, tmp_path, monkeypatch, selection):
+    executable = Path(sys.executable).with_name("memory-ops")
+    custom = tmp_path / "custom" / "proposals"
+    config_path = tmp_path / "gate.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "native_command": ["/bin/false"],
+                "proposals_dir": "custom/proposals",
+                "audit_log": "custom/proposals/audit.jsonl",
+                "env": {"BASIC_MEMORY_CONFIG_DIR": str(store / "state")},
+            }
+        )
+    )
+    project_id = "00000000-0000-0000-0000-000000000001"
+    listing: ProjectListing = {"projects": [{"name": "personal", "external_id": project_id}]}
+    config = Config(native_command=["/bin/false"], proposals_dir=custom, audit_log=custom / "audit.jsonl")
+    proposal, _ = create_or_reuse(
+        config, {"project": project_id, "identifier": "durable/example.md", "content": "Synthetic proposal"}, listing
+    )
+    filename = f"{proposal['id']}.json"
+    archive, target = tmp_path / "backup", tmp_path / "restored"
+
+    if selection == "default":
+        monkeypatch.setattr(recovery, "DEFAULT_CONFIG_PATH", config_path)
+        backup(store, archive)
+    else:
+        env = os.environ.copy()
+        env.pop("SHARED_MEMORY_APPROVAL_CONFIG", None)
+        command = [str(executable), "backup", str(store), str(archive)]
+        if selection == "flag":
+            command.extend(["--approval-config", str(config_path)])
+        else:
+            env["SHARED_MEMORY_APPROVAL_CONFIG"] = str(config_path)
+        subprocess.run(command, env=env, check=True, capture_output=True, timeout=30)
+    restore(archive, target)
+
+    assert (archive / "approvals" / filename).read_bytes() == (custom / filename).read_bytes()
+    assert (archive / "approval-audit.jsonl").read_bytes() == config.audit_log.read_bytes()
+    assert not (archive / "approvals/audit.jsonl").exists()
+    assert (target / "approval-audit.jsonl").read_bytes() == config.audit_log.read_bytes()
+    assert json.loads((target / "approvals" / filename).read_bytes())["status"] == "closed_by_recovery"
+
+
+def test_backup_rejects_an_explicit_gate_configuration_for_another_store(store, tmp_path):
+    config_path = tmp_path / "gate.json"
+    config_path.write_text(
+        Config(
+            native_command=["/bin/false"],
+            proposals_dir=tmp_path / "approvals",
+            audit_log=tmp_path / "approval-audit.jsonl",
+            env={"BASIC_MEMORY_CONFIG_DIR": str(tmp_path / "another-store/state")},
+        ).model_dump_json()
+    )
+    archive = tmp_path / "backup"
+
+    with pytest.raises(ValueError, match="Approval configuration does not point to the source"):
+        backup(store, archive, approval_config=config_path)
+
+    assert not archive.exists()
+
+
+@pytest.mark.parametrize("damage", [b'{"timestamp":"2026-11', b"\xff\n", b"[]\n"])
+def test_recovery_preserves_damaged_observations_and_restarts_the_log(store, tmp_path, damage):
+    relative_log = Path("observations/observations.jsonl")
+    log = store / relative_log
+    damaged = log.read_bytes() + damage
+    log.write_bytes(damaged)
+    archive, target = tmp_path / "backup", tmp_path / "restored"
+
+    backup(store, archive)
+    restore(archive, target)
+
+    assert (archive / relative_log).read_bytes() == damaged
+    assert log.read_bytes() == damaged
+    (evidence,) = (target / "state/observations-damaged").glob("damaged-*/observations.jsonl")
+    assert evidence.read_bytes() == damaged
+    assert (target / relative_log).read_bytes() == b""
+    assert (target / relative_log).stat().st_mode & 0o777 == 0o600
+
+    new_observation = b'{"continuation":"successful"}\n'
+    (target / relative_log).write_bytes(new_observation)
+    next_archive = tmp_path / "next-backup"
+    backup(target, next_archive)
+    assert (next_archive / relative_log).read_bytes() == new_observation
+    assert (next_archive / evidence.relative_to(target)).read_bytes() == damaged
+
+
 @pytest.mark.parametrize("terminator", [b"\n", b""])
 def test_observation_append_after_restore_is_included_in_next_backup(store, tmp_path, terminator):
     relative_log = Path("observations/observations.jsonl")
@@ -427,6 +516,27 @@ def test_restore_refuses_existing_destination(store, tmp_path):
     assert inventory(store) == before
 
 
+@pytest.mark.parametrize("operation", [backup, restore])
+def test_recovery_preserves_destination_created_before_publication(store, tmp_path, monkeypatch, operation):
+    source = store
+    if operation is restore:
+        source = tmp_path / "backup"
+        backup(store, source)
+    target = tmp_path / "destination"
+    publish = recovery.publish
+
+    def publish_after_destination_created(staging, destination):
+        destination.mkdir()
+        publish(staging, destination)
+
+    monkeypatch.setattr(recovery, "publish", publish_after_destination_created)
+    with pytest.raises(FileExistsError):
+        operation(source, target)
+
+    assert list(target.iterdir()) == []
+    assert not list(tmp_path.glob(f".{target.name}.*.tmp"))
+
+
 def test_wal_snapshot_remains_reusable_after_reads(store, tmp_path):
     archive = tmp_path / "backup"
     with sqlite3.connect(store / "state/memory.db") as connection:
@@ -486,7 +596,7 @@ def test_failed_restore_leaves_no_destination_and_can_be_retried(store, tmp_path
         raise OSError("interrupted before publication")
 
     with monkeypatch.context() as patch:
-        patch.setattr(Path, "rename", interrupt_publication)
+        patch.setattr(recovery, "publish", interrupt_publication)
         with pytest.raises(OSError, match="interrupted before publication"):
             restore(archive, target)
 

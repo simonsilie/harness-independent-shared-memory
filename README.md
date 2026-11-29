@@ -45,12 +45,12 @@ Run a command with `--help` to see its environment variables. Command-line
 arguments take precedence.
 `LOGURU_LEVEL` controls which status messages appear on stderr.
 
-Run the setup script from the repository root to create a private
+Run the init command from the repository root to create a private
 `~/SharedMemory` with separate directories for personal defaults and an example
-project. The script stops if the store already exists.
+project. The command stops if the store already exists.
 
 ```sh
-./init-store.sh
+uv run --locked --no-sync memory-ops init
 ```
 
 For an existing store, [build embeddings for existing notes](docs/client-connections.md#build-embeddings-for-an-existing-store).
@@ -66,9 +66,10 @@ cp shared_memory/approval_gate/config.example.json shared_memory/approval_gate/c
 
 Replace the placeholder paths in that file with absolute paths to your checkout
 and store. The proxy and the owner CLI share this configuration, including
-`BASIC_MEMORY_CONFIG_DIR`. Set `proposals_dir` to `<store-root>/approvals` and
-`audit_log` to `<store-root>/approval-audit.jsonl` so `memory-ops backup` includes
-them in snapshots. The launcher uses the environment created by
+`BASIC_MEMORY_CONFIG_DIR`. The template uses `<store-root>/approvals` and
+`<store-root>/approval-audit.jsonl`. If you keep the gate configuration in a
+different file, [pass that file to backups](docs/productive-backup.md#approval-state).
+The launcher uses the environment created by
 `uv sync --locked` during setup.
 
 The gate keeps `bm_project` available for discovery and recent activity.

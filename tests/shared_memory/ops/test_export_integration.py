@@ -337,13 +337,13 @@ def test_export_rejects_unsafe_project_names(tmp_path: Path, bad_name: str) -> N
 
 def test_export_preserves_destination_created_before_publication(store, tmp_path, monkeypatch):
     destination = tmp_path / "export"
-    publish = portable_export._publish
+    publish = portable_export.publish
 
     def publish_after_destination_created(staging, target):
         target.mkdir()
         publish(staging, target)
 
-    monkeypatch.setattr(portable_export, "_publish", publish_after_destination_created)
+    monkeypatch.setattr(portable_export, "publish", publish_after_destination_created)
     with pytest.raises(FileExistsError):
         export(store, destination)
 

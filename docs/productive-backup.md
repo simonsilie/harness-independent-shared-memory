@@ -34,6 +34,11 @@ exclusive locks. Its snapshot is independent of the database transaction;
 observations do not participate in native note transactions. Runtime logs,
 watcher status and SQLite sidecars are excluded.
 
+A damaged observation log produces a warning. The snapshot preserves its
+original bytes. Restore moves the damaged log to
+`state/observations-damaged/damaged-*/observations.jsonl` and starts a fresh
+log at the usual path. Subsequent backups retain the quarantined log.
+
 In a private directory next to the destination, it verifies database integrity,
 foreign keys, project associations and each indexed note against its canonical
 database content and checksum. It also rejects unindexed Markdown that the native
@@ -41,7 +46,8 @@ scanner would index using the snapshot's `.bmignore` and each project's
 `.gitignore`. Ignored files are still copied. Concurrent note or configuration
 changes that cause disagreement fail the backup. Retry with the same destination
 once the writes have settled. The backup appears at its final path after
-validation and manifest creation. The manifest lists SHA-256 digests of all payload
+validation and manifest creation. Publication fails if the destination appears
+while the backup is running. The manifest lists SHA-256 digests of all payload
 files. Files are private (`0600`), directories `0700`.
 
 The snapshot database uses rollback-journal mode so later read-only inspection
@@ -53,9 +59,17 @@ is for same-version recovery. Use OKF for portable export across implementations
 
 ## Approval state
 
-Set `proposals_dir` to `<store-root>/approvals` and `audit_log` to
-`<store-root>/approval-audit.jsonl`, as in the configuration template. Backup
-uses these exact paths. It takes the gate's proposal and audit locks when
+Backup reads the gate's default configuration
+(`shared_memory/approval_gate/config.json`) when it points to the source store.
+For a gate configured from a different file, use `backup --approval-config <path>`
+or set `SHARED_MEMORY_APPROVAL_CONFIG` to the same file used by the gate.
+Backup rejects an explicitly selected configuration that points to a different
+store. Without a matching default configuration or an explicit selection, it
+uses the standard paths `<store-root>/approvals` and
+`<store-root>/approval-audit.jsonl`.
+
+Snapshots store proposals and the audit log at those standard relative paths,
+regardless of their source paths. Backup takes the gate's proposal and audit locks when
 present and checks the JSON records before publication. A damaged proposal or
 audit record produces a warning, and the snapshot preserves its original bytes.
 If the gate creates its proposal lock while backup is copying approval state,
@@ -92,7 +106,8 @@ uv run --locked memory-ops restore \
 Restore requires a new destination. It checks the complete backup manifest on a
 private copy of the files, before any project paths are rewritten, and sets the
 final project paths in both SQLite and the configuration. After validating the
-staged files, it renames the directory into place. Never start native Basic
+staged files, it publishes the directory atomically and refuses to replace an
+existing destination. Never start native Basic
 Memory on the backup itself. If a snapshot came back from mutable external
 storage, obtain the SHA-256 of its `manifest.json` over a trusted channel and
 pass it so the restored copy is checked against that value as well:
