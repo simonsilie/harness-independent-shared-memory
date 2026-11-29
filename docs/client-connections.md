@@ -7,7 +7,8 @@ the external store at `$HOME/SharedMemory` through the approval gate.
 
 This checkout is all a client connection needs. Follow the
 [quick start](../README.md#quick-start): run `uv sync --locked`, create the
-store with `./init-store.sh`, copy `shared_memory/approval_gate/config.example.json` to
+store with `uv run --locked --no-sync memory-ops init`, copy
+`shared_memory/approval_gate/config.example.json` to
 `shared_memory/approval_gate/config.json` and generate each client's entry with the
 [snippet generator](../README.md#generate-codex-and-opencode-snippets). Verify the proxy against
 disposable stores with

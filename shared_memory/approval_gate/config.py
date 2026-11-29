@@ -9,6 +9,8 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationEr
 
 from . import ProposalError
 
+DEFAULT_CONFIG_PATH = Path(__file__).with_name("config.json")
+
 
 def _expanduser(value: Any) -> Any:
     return Path(value).expanduser() if isinstance(value, (str, Path)) else value
@@ -32,9 +34,7 @@ class Config(BaseModel):
 
 
 def add_config_argument(parser: configargparse.ArgumentParser) -> None:
-    parser.add_argument(
-        "--config", type=Path, default=Path(__file__).with_name("config.json"), env_var="SHARED_MEMORY_APPROVAL_CONFIG"
-    )
+    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH, env_var="SHARED_MEMORY_APPROVAL_CONFIG")
 
 
 def load_config(path: Path) -> Config:

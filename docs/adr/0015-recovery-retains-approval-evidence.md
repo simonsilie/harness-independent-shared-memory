@@ -1,10 +1,11 @@
 # Retain approval evidence and close open proposals on recovery
 
 A store snapshot must include the approval gate's proposal files and audit log so
-a restore retains the evidence of durable writes. Configure `proposals_dir` as
-`<store-root>/approvals` and `audit_log` as `<store-root>/approval-audit.jsonl`.
-`memory-ops backup` uses these paths, coordinates with the gate's locks, and
-includes the approval files in the manifest.
+a restore retains the evidence of durable writes. `memory-ops backup` reads the
+gate's configured paths when available and otherwise uses the standard paths
+`<store-root>/approvals` and `<store-root>/approval-audit.jsonl`. It coordinates
+with the gate's locks and includes the approval files at their standard relative
+paths in the snapshot and manifest.
 
 Recovery never replays a proposal. Restore closes every `pending` proposal as
 `closed_by_recovery` and leaves `applying` and `outcome_unknown` unchanged. The

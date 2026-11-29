@@ -19,9 +19,14 @@ from basic_memory.index.local_project import scan_local_project_index_files
 from basic_memory.runtime.storage import runtime_file_path_is_markdown_note
 from loguru import logger
 
+from ..approval_gate.config import DEFAULT_CONFIG_PATH, load_config
+from .publication import publish
+
 APPROVAL_DIRECTORY = "approvals"
 APPROVAL_AUDIT_LOG = "approval-audit.jsonl"
 CLOSED_BY_RECOVERY = "closed_by_recovery"
+OBSERVATION_LOG = Path("observations/observations.jsonl")
+DAMAGED_OBSERVATIONS = Path("state/observations-damaged")
 
 
 def digest(path: Path) -> str:
@@ -143,24 +148,35 @@ def _open_optional(stack: ExitStack, parent_fd: int, name: str, *, directory: bo
     return fd
 
 
-def _copy_approval_state(source: Path, staging: Path) -> None:
+def _open_approval_path(stack: ExitStack, path: Path, *, directory: bool = False) -> int | None:
+    try:
+        parent_fd = os.open(path.parent, _OPEN_FLAGS | os.O_DIRECTORY)
+    except FileNotFoundError:
+        return None
+    with _closing_fd(parent_fd):
+        return _open_optional(stack, parent_fd, path.name, directory=directory)
+
+
+def _copy_approval_state(proposals: Path, audit: Path, staging: Path) -> None:
     with ExitStack() as stack:
-        root_fd = stack.enter_context(_closing_fd(os.open(source, _OPEN_FLAGS | os.O_DIRECTORY)))
-        proposals_fd = _open_optional(stack, root_fd, APPROVAL_DIRECTORY, directory=True)
+        proposals_fd = _open_approval_path(stack, proposals, directory=True)
         lock_fd = None if proposals_fd is None else _open_optional(stack, proposals_fd, ".lock")
         if lock_fd is not None:
             fcntl.flock(lock_fd, fcntl.LOCK_SH)
-        audit_fd = _open_optional(stack, root_fd, APPROVAL_AUDIT_LOG)
+        audit_fd = _open_approval_path(stack, audit)
         if audit_fd is not None:
             fcntl.flock(audit_fd, fcntl.LOCK_SH)
         if proposals_fd is not None:
-            _copy_tree_fd(proposals_fd, staging / APPROVAL_DIRECTORY)
+            target = staging / APPROVAL_DIRECTORY
+            _copy_tree_fd(proposals_fd, target)
+            if audit.is_relative_to(proposals):
+                (target / audit.relative_to(proposals)).unlink(missing_ok=True)
         if audit_fd is not None:
             _copy_file(audit_fd, staging / APPROVAL_AUDIT_LOG)
         # The first gate writer creates the proposal lock before changing proposals.
         if lock_fd is None:
             if proposals_fd is None:
-                proposals_fd = _open_optional(stack, root_fd, APPROVAL_DIRECTORY, directory=True)
+                proposals_fd = _open_approval_path(stack, proposals, directory=True)
             if proposals_fd is not None and _open_optional(stack, proposals_fd, ".lock") is not None:
                 raise ValueError("Approval state was initialized during backup; retry into a new destination")
 
@@ -216,25 +232,43 @@ def validate_notes(root: Path, *, destination: Path | None = None) -> None:
                 raise ValueError(f"Unindexed or missing Markdown in {project['name']}")
 
 
+def _jsonl_problem(path: Path, *, require_lf: bool = True) -> str | None:
+    with path.open("rb") as stream:
+        for number, line in enumerate(stream, 1):
+            if require_lf and not line.endswith(b"\n"):
+                return f"line {number} has no terminating LF"
+            if not line.strip():
+                continue
+            try:
+                record = json.loads(line.decode("utf-8"))
+            except ValueError, RecursionError:
+                return f"invalid JSON on line {number}"
+            if not isinstance(record, dict):
+                return f"line {number} is not a JSON object"
+    return None
+
+
+def _check_observations(root: Path, *, restoring: bool = False) -> None:
+    log = root / OBSERVATION_LOG
+    if not log.exists() or (problem := _jsonl_problem(log, require_lf=False)) is None:
+        return
+    if restoring:
+        evidence = root / DAMAGED_OBSERVATIONS
+        evidence.mkdir(mode=0o700, exist_ok=True)
+        quarantine = Path(tempfile.mkdtemp(prefix="damaged-", dir=evidence))
+        preserved = quarantine / log.name
+        log.rename(preserved)
+        log.touch(mode=0o600, exist_ok=False)
+        logger.warning("Observation log: {}; original preserved at {}", problem, preserved.relative_to(root))
+    else:
+        logger.warning("Observation log: {}; snapshot retains {} unchanged", problem, OBSERVATION_LOG)
+
+
 def check_approval_state(root: Path, *, restoring: bool = False) -> None:
     damaged: dict[Path, str] = {}
     audit = root / APPROVAL_AUDIT_LOG
-    if audit.exists():
-        with audit.open("rb") as stream:
-            for number, line in enumerate(stream, 1):
-                if not line.endswith(b"\n"):
-                    damaged[audit] = f"Approval audit record on line {number} has no terminating LF"
-                    break
-                if not line.strip():
-                    continue
-                try:
-                    record = json.loads(line.decode("utf-8"))
-                except ValueError, RecursionError:
-                    damaged[audit] = f"Invalid approval audit record on line {number}"
-                    break
-                if not isinstance(record, dict):
-                    damaged[audit] = f"Approval audit record on line {number} is not an object"
-                    break
+    if audit.exists() and (problem := _jsonl_problem(audit)) is not None:
+        damaged[audit] = f"Approval audit log: {problem}"
     proposals = root / APPROVAL_DIRECTORY
     for path in sorted(proposals.glob("*.json")):
         try:
@@ -265,8 +299,14 @@ def check_approval_state(root: Path, *, restoring: bool = False) -> None:
             logger.warning("{}; snapshot retains {} unchanged", reason, path.relative_to(root))
 
 
-def backup(source: Path, destination: Path) -> None:
-    source, destination = source.resolve(), destination.resolve()
+def backup(
+    source: Path,
+    destination: Path,
+    *,
+    approval_config: Path | None = None,
+    use_default_approval_config: bool = True,
+) -> None:
+    source, destination = source.resolve(), destination.parent.resolve() / destination.name
     if destination.is_relative_to(source):
         raise ValueError("Backup must be outside the live store")
     config_path = source / "state/config.json"
@@ -274,15 +314,27 @@ def backup(source: Path, destination: Path) -> None:
     config = json.loads(config_bytes)
     if config["database_backend"] != "sqlite" or config.get("database_url"):
         raise ValueError("Expected the local SQLite configuration")
-    if destination.exists():
+    if destination.exists(follow_symlinks=False):
         raise FileExistsError(f"Backup destination exists: {destination}")
+    proposals, audit = source / APPROVAL_DIRECTORY, source / APPROVAL_AUDIT_LOG
+    if approval_config is not None or (use_default_approval_config and DEFAULT_CONFIG_PATH.is_file()):
+        gate = load_config(approval_config or DEFAULT_CONFIG_PATH)
+        state = (gate.env or {}).get("BASIC_MEMORY_CONFIG_DIR")
+        state_dir = Path(state).expanduser() if state is not None else None
+        if state_dir is not None and state_dir.is_dir() and state_dir.samefile(source / "state"):
+            proposals = gate.proposals_dir.parent.resolve() / gate.proposals_dir.name
+            audit = gate.audit_log.parent.resolve() / gate.audit_log.name
+        elif approval_config is not None:
+            raise ValueError("Approval configuration does not point to the source store's state directory")
+    if destination.is_relative_to(proposals):
+        raise ValueError("Backup must be outside the configured approval proposal directory")
     destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=f".{destination.name}.", suffix=".tmp", dir=destination.parent))
     try:
         (staging / "state").mkdir(mode=0o700)
         # Capture approval state first: an approved proposal must predate the database
         # snapshot, so its note is included there.
-        _copy_approval_state(source, staging)
+        _copy_approval_state(proposals, audit, staging)
         with (
             read_database(source / "state/memory.db") as live,
             closing(sqlite3.connect(staging / "state/memory.db")) as copy,
@@ -299,13 +351,12 @@ def backup(source: Path, destination: Path) -> None:
             relative = path.relative_to(source)
             _copy_tree(path, staging / relative)
             project["path"] = str(relative)
-        with (source / "observations/observations.jsonl").open("rb") as stream:
+        (staging / OBSERVATION_LOG.parent).mkdir(mode=0o700)
+        with (source / OBSERVATION_LOG).open("rb") as stream:
             fcntl.flock(stream, fcntl.LOCK_SH)
-            observations = stream.read()
-        for line in observations.splitlines():
-            json.loads(line)
-        (staging / "observations").mkdir(mode=0o700)
-        (staging / "observations/observations.jsonl").write_bytes(observations)
+            _copy_file(stream.fileno(), staging / OBSERVATION_LOG)
+        if (source / DAMAGED_OBSERVATIONS).exists():
+            _copy_tree(source / DAMAGED_OBSERVATIONS, staging / DAMAGED_OBSERVATIONS)
         shutil.copyfile(source / "state/.bmignore", staging / "state/.bmignore")
         (staging / "state/config.original.json").write_bytes(config_bytes)
         (staging / "state/config.json").write_text(json.dumps(config, indent=2) + "\n")
@@ -316,6 +367,7 @@ def backup(source: Path, destination: Path) -> None:
             raise ValueError("Configuration changed during backup; retry into a new destination")
         validate_notes(staging)
         check_approval_state(staging)
+        _check_observations(staging)
         sidecars = sorted(path.name for path in (staging / "state").glob("memory.db-*"))
         if sidecars:
             raise ValueError(f"Unexpected snapshot sidecars: {', '.join(sidecars)}")
@@ -323,7 +375,7 @@ def backup(source: Path, destination: Path) -> None:
         (staging / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
         for path in staging.rglob("*"):
             path.chmod(0o700 if path.is_dir() else 0o600)
-        staging.rename(destination)
+        publish(staging, destination)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
@@ -335,10 +387,10 @@ def restore(archive: Path, destination: Path, *, expected_manifest_digest: str |
     Nothing in the archive is trusted until it has been copied into a private staging
     directory and the complete manifest has been verified there.
     """
-    archive, destination = archive.resolve(), destination.resolve()
+    archive, destination = archive.resolve(), destination.parent.resolve() / destination.name
     if destination.is_relative_to(archive) or archive.is_relative_to(destination):
         raise ValueError("Restore must be separate from the backup")
-    if destination.exists():
+    if destination.exists(follow_symlinks=False):
         raise FileExistsError(f"Restore destination exists: {destination}")
     destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=f".{destination.name}.", suffix=".tmp", dir=destination.parent))
@@ -368,8 +420,9 @@ def restore(archive: Path, destination: Path, *, expected_manifest_digest: str |
                 connection.execute("UPDATE project SET path=? WHERE name=?", (project["path"], name))
         config_path.write_text(json.dumps(config, indent=2) + "\n")
         check_approval_state(staging, restoring=True)
+        _check_observations(staging, restoring=True)
         validate_notes(staging, destination=destination)
-        staging.rename(destination)
+        publish(staging, destination)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
