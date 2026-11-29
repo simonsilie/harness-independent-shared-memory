@@ -9,7 +9,7 @@ import shutil
 import sqlite3
 import stat
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -165,18 +165,20 @@ def _copy_approval_state(source: Path, staging: Path) -> None:
                 raise ValueError("Approval state was initialized during backup; retry into a new destination")
 
 
-def _ignore_patterns(path: Path) -> set[str]:
-    try:
-        with path.open(encoding="utf-8-sig") as stream:
-            return {pattern for line in stream if (pattern := _parse_ignore_pattern_line(line)) is not None}
-    except FileNotFoundError:
-        return set()
+def _ignore_patterns(path: Path) -> Iterator[str]:
+    with path.open(encoding="utf-8-sig") as stream:
+        for line in stream:
+            if (pattern := _parse_ignore_pattern_line(line)) is not None:
+                yield pattern
 
 
 def validate_notes(root: Path, *, destination: Path | None = None) -> None:
     config = json.loads((root / "state/config.json").read_text())
     # The native loader resolves .bmignore from the process environment, which may point to the live store.
-    global_patterns = _ignore_patterns(root / "state/.bmignore") or DEFAULT_IGNORE_PATTERNS
+    try:
+        global_patterns = set(_ignore_patterns(root / "state/.bmignore")) or DEFAULT_IGNORE_PATTERNS
+    except OSError, UnicodeError:
+        global_patterns = DEFAULT_IGNORE_PATTERNS
     with read_database(root / "state/memory.db") as connection:
         if connection.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
             raise ValueError("SQLite integrity check failed")
@@ -198,9 +200,15 @@ def validate_notes(root: Path, *, destination: Path | None = None) -> None:
                 path = contained(project_root, project_root / note["file_path"])
                 if digest(path) != note["db_checksum"] or path.read_bytes() != note["markdown_content"].encode():
                     raise ValueError(f"File/database mismatch: {path}")
+            project_patterns = global_patterns.copy()
+            try:
+                project_patterns.update(_ignore_patterns(project_root / ".gitignore"))
+            except OSError, UnicodeError:
+                # The native loader keeps rules already read from a project's .gitignore.
+                pass
             scan = scan_local_project_index_files(
                 project_root,
-                ignore_patterns=global_patterns | _ignore_patterns(project_root / ".gitignore"),
+                ignore_patterns=project_patterns,
                 strict=True,
             )
             markdown_paths = {path for path in scan.file_paths if runtime_file_path_is_markdown_note(path)}
@@ -214,6 +222,9 @@ def check_approval_state(root: Path, *, restoring: bool = False) -> None:
     if audit.exists():
         with audit.open("rb") as stream:
             for number, line in enumerate(stream, 1):
+                if not line.endswith(b"\n"):
+                    damaged[audit] = f"Approval audit record on line {number} has no terminating LF"
+                    break
                 if not line.strip():
                     continue
                 try:

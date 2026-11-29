@@ -162,13 +162,18 @@ def test_recovery_does_not_reuse_closed_or_uncertain_proposals(store, tmp_path):
 
 @pytest.mark.parametrize(
     ("proposal_damage", "audit_damage"),
-    [(b"{not json", b"not json"), (b"\xff", b"\xff"), (b'{"id":"wrong","status":"pending"}', b"[]")],
+    [
+        (b"{not json", b"not json\n"),
+        (b"\xff", b"\xff\n"),
+        (b'{"id":"wrong","status":"pending"}', b"[]\n"),
+        (b"{not json", b'{"event":"proposal_created"}'),
+    ],
 )
 def test_recovery_preserves_damaged_approval_state(store, tmp_path, proposal_damage, audit_damage):
     pending_id = add_approval_state(store)["pending"]
     (store / "approvals/broken.json").write_bytes(proposal_damage)
     audit_path = store / "approval-audit.jsonl"
-    damaged_audit = audit_path.read_bytes() + audit_damage + b"\n"
+    damaged_audit = audit_path.read_bytes() + audit_damage
     audit_path.write_bytes(damaged_audit)
     archive, target = tmp_path / "backup", tmp_path / "restored"
 
@@ -280,7 +285,15 @@ def test_backup_refuses_unindexed_file(store, tmp_path, missing_suffix):
     assert not (tmp_path / "backup/manifest.json").exists()
 
 
-def test_backup_matches_native_ignore_rules(tmp_path):
+@pytest.mark.parametrize(
+    ("global_ignore", "project_ignore", "indexed"),
+    [
+        (b"scratch.md\n", b"/drafts/\n", ["note.md"]),
+        (b"scratch.md\n", b"# Caf\xe9\n", ["drafts/draft.md", "note.md"]),
+        (b"# Caf\xe9\n", b"/drafts/\n", ["note.md", "scratch.md"]),
+    ],
+)
+def test_backup_matches_native_ignore_rules(tmp_path, global_ignore, project_ignore, indexed):
     source = tmp_path / "live"
     state, notes = source / "state", source / "notes/personal"
     for folder in (state, notes, source / "observations"):
@@ -298,13 +311,13 @@ def test_backup_matches_native_ignore_rules(tmp_path):
             }
         )
     )
-    (state / ".bmignore").write_text("scratch.md\n")
-    (notes / ".gitignore").write_text("/drafts/\n")
-    ignored = ("scratch.md", "drafts/draft.md", ".hidden/hidden.md")
-    for relative in ("note.md", *ignored):
+    (state / ".bmignore").write_bytes(global_ignore)
+    (notes / ".gitignore").write_bytes(project_ignore)
+    paths = ("note.md", "scratch.md", "drafts/draft.md", ".hidden/hidden.md")
+    for relative in paths:
         path = notes / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"# Example\n\nSynthetic content for {relative}.\n")
+        path.write_text(f"# {path.stem}\n\nSynthetic content for {relative}.\n")
     env = os.environ | {
         "BASIC_MEMORY_CONFIG_DIR": str(state),
         "BASIC_MEMORY_HOME": str(notes),
@@ -314,12 +327,14 @@ def test_backup_matches_native_ignore_rules(tmp_path):
     executable = Path(sys.executable).with_name("basic-memory")
     subprocess.run([executable, "reindex", "--full", "--search"], env=env, check=True, capture_output=True, timeout=60)
     with recovery.read_database(state / "memory.db") as connection:
-        assert [row["file_path"] for row in connection.execute("SELECT file_path FROM note_content")] == ["note.md"]
+        assert [
+            row["file_path"] for row in connection.execute("SELECT file_path FROM note_content ORDER BY file_path")
+        ] == indexed
 
     archive, target = tmp_path / "backup", tmp_path / "restored"
     backup(source, archive)
     restore(archive, target)
-    for relative in ("note.md", *ignored):
+    for relative in paths:
         assert (target / "notes/personal" / relative).read_bytes() == (notes / relative).read_bytes()
 
     (notes / "unindexed.md").write_text("# An indexable note\n")
