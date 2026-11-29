@@ -67,6 +67,9 @@ Backup rejects an explicitly selected configuration that points to a different
 store. Without a matching default configuration or an explicit selection, it
 uses the standard paths `<store-root>/approvals` and
 `<store-root>/approval-audit.jsonl`.
+Use `backup --no-default-approval-config` to skip automatic discovery if the
+default configuration is damaged. A configuration selected with
+`--approval-config` or `SHARED_MEMORY_APPROVAL_CONFIG` still takes precedence.
 
 Snapshots store proposals and the audit log at those standard relative paths,
 regardless of their source paths. Backup takes the gate's proposal and audit locks when

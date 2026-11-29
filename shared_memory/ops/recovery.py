@@ -299,8 +299,14 @@ def check_approval_state(root: Path, *, restoring: bool = False) -> None:
             logger.warning("{}; snapshot retains {} unchanged", reason, path.relative_to(root))
 
 
-def backup(source: Path, destination: Path, *, approval_config: Path | None = None) -> None:
-    source, destination = source.resolve(), destination.resolve()
+def backup(
+    source: Path,
+    destination: Path,
+    *,
+    approval_config: Path | None = None,
+    use_default_approval_config: bool = True,
+) -> None:
+    source, destination = source.resolve(), destination.parent.resolve() / destination.name
     if destination.is_relative_to(source):
         raise ValueError("Backup must be outside the live store")
     config_path = source / "state/config.json"
@@ -308,10 +314,10 @@ def backup(source: Path, destination: Path, *, approval_config: Path | None = No
     config = json.loads(config_bytes)
     if config["database_backend"] != "sqlite" or config.get("database_url"):
         raise ValueError("Expected the local SQLite configuration")
-    if destination.exists():
+    if destination.exists(follow_symlinks=False):
         raise FileExistsError(f"Backup destination exists: {destination}")
     proposals, audit = source / APPROVAL_DIRECTORY, source / APPROVAL_AUDIT_LOG
-    if approval_config is not None or DEFAULT_CONFIG_PATH.is_file():
+    if approval_config is not None or (use_default_approval_config and DEFAULT_CONFIG_PATH.is_file()):
         gate = load_config(approval_config or DEFAULT_CONFIG_PATH)
         state = (gate.env or {}).get("BASIC_MEMORY_CONFIG_DIR")
         state_dir = Path(state).expanduser() if state is not None else None
@@ -381,10 +387,10 @@ def restore(archive: Path, destination: Path, *, expected_manifest_digest: str |
     Nothing in the archive is trusted until it has been copied into a private staging
     directory and the complete manifest has been verified there.
     """
-    archive, destination = archive.resolve(), destination.resolve()
+    archive, destination = archive.resolve(), destination.parent.resolve() / destination.name
     if destination.is_relative_to(archive) or archive.is_relative_to(destination):
         raise ValueError("Restore must be separate from the backup")
-    if destination.exists():
+    if destination.exists(follow_symlinks=False):
         raise FileExistsError(f"Restore destination exists: {destination}")
     destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=f".{destination.name}.", suffix=".tmp", dir=destination.parent))

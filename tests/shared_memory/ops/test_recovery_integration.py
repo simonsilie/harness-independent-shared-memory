@@ -284,7 +284,7 @@ def test_backup_uses_the_gate_configuration(store, tmp_path, monkeypatch, select
     else:
         env = os.environ.copy()
         env.pop("SHARED_MEMORY_APPROVAL_CONFIG", None)
-        command = [str(executable), "backup", str(store), str(archive)]
+        command = [str(executable), "backup", str(store), str(archive), "--no-default-approval-config"]
         if selection == "flag":
             command.extend(["--approval-config", str(config_path)])
         else:
@@ -297,6 +297,27 @@ def test_backup_uses_the_gate_configuration(store, tmp_path, monkeypatch, select
     assert not (archive / "approvals/audit.jsonl").exists()
     assert (target / "approval-audit.jsonl").read_bytes() == config.audit_log.read_bytes()
     assert json.loads((target / "approvals" / filename).read_bytes())["status"] == "closed_by_recovery"
+
+
+def test_cli_backup_can_skip_a_broken_default_gate_configuration(store, tmp_path, monkeypatch):
+    from shared_memory.ops.__main__ import main
+
+    add_approval_state(store)
+    default_config = tmp_path / "broken-gate.json"
+    default_config.write_text('{"native_command":')
+    archive = tmp_path / "backup"
+    monkeypatch.setattr(recovery, "DEFAULT_CONFIG_PATH", default_config)
+    monkeypatch.delenv("SHARED_MEMORY_APPROVAL_CONFIG", raising=False)
+    monkeypatch.setattr("sys.argv", ["memory-ops", "backup", str(store), str(archive), "--no-default-approval-config"])
+
+    original_umask = os.umask(0o077)
+    try:
+        main()
+    finally:
+        os.umask(original_umask)
+
+    assert inventory(archive / "approvals") == inventory(store / "approvals")
+    assert (archive / "approval-audit.jsonl").read_bytes() == (store / "approval-audit.jsonl").read_bytes()
 
 
 def test_backup_rejects_an_explicit_gate_configuration_for_another_store(store, tmp_path):
@@ -514,6 +535,23 @@ def test_restore_refuses_existing_destination(store, tmp_path):
         restore(archive, store)
 
     assert inventory(store) == before
+
+
+@pytest.mark.parametrize("operation", [backup, restore])
+def test_recovery_refuses_dangling_destination_symlink(store, tmp_path, operation):
+    source = store
+    if operation is restore:
+        source = tmp_path / "backup"
+        backup(store, source)
+    destination = tmp_path / "destination"
+    referent = tmp_path / "missing"
+    destination.symlink_to(referent, target_is_directory=True)
+
+    with pytest.raises(FileExistsError):
+        operation(source, destination)
+
+    assert destination.readlink() == referent
+    assert not referent.exists()
 
 
 @pytest.mark.parametrize("operation", [backup, restore])

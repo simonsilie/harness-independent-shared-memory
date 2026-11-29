@@ -73,6 +73,12 @@ def main() -> None:
                 env_var="SHARED_MEMORY_APPROVAL_CONFIG",
                 help="Gate configuration for this store (uses the default gate configuration when it matches)",
             )
+            command.add_argument(
+                "--no-default-approval-config",
+                dest="use_default_approval_config",
+                action="store_false",
+                help="Use standard approval paths unless a gate configuration is explicitly selected",
+            )
         elif name == "restore":
             command.add_argument(
                 "--expected-manifest-digest",
@@ -89,7 +95,12 @@ def main() -> None:
     if source is None or destination is None:
         parser.error("source and destination are required")
     if args.operation == "backup":
-        backup(source, destination, approval_config=args.approval_config)
+        backup(
+            source,
+            destination,
+            approval_config=args.approval_config,
+            use_default_approval_config=args.use_default_approval_config,
+        )
     elif args.operation == "restore":
         restore(source, destination, expected_manifest_digest=args.expected_manifest_digest)
     else:
