@@ -14,6 +14,11 @@ submits a new proposal; after an uncertain outcome, the owner checks the restore
 store before resubmitting. Terminal proposals and the audit log remain as
 history.
 
+Backup warns about damaged proposal files or audit records and preserves the raw
+bytes. Restore moves affected files into an `approvals/damaged-*` directory so
+they remain in the evidence trail and outside the CLI's active proposal and audit
+paths.
+
 The gate configuration is outside the snapshot. After activation it must point
 at the restored paths, like the native configuration described in the
 [backup procedure](../productive-backup.md#approval-state). This supplements the

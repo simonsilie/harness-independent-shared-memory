@@ -34,9 +34,11 @@ exclusive locks. Its snapshot is independent of the database transaction;
 observations do not participate in native note transactions. Runtime logs,
 watcher status and SQLite sidecars are excluded.
 
-In a private directory next to the destination, it verifies database integrity, foreign keys,
-project associations, the complete Markdown file set and every file's bytes
-against canonical database content/checksum. Concurrent note or configuration
+In a private directory next to the destination, it verifies database integrity,
+foreign keys, project associations and each indexed note against its canonical
+database content and checksum. It also rejects unindexed Markdown that the native
+scanner would index using the snapshot's `.bmignore` and each project's
+`.gitignore`. Ignored files are still copied. Concurrent note or configuration
 changes that cause disagreement fail the backup. Retry with the same destination
 once the writes have settled. The backup appears at its final path after
 validation and manifest creation. The manifest lists SHA-256 digests of all payload
@@ -54,14 +56,20 @@ is for same-version recovery. Use OKF for portable export across implementations
 Set `proposals_dir` to `<store-root>/approvals` and `audit_log` to
 `<store-root>/approval-audit.jsonl`, as in the configuration template. Backup
 uses these exact paths. It takes the gate's proposal and audit locks when
-present and validates the JSON records before publication. If the gate creates
-its proposal lock while backup is copying approval state, backup aborts so the
-operator can retry. The manifest covers the approval files like every other
-payload file.
+present and checks the JSON records before publication. A damaged proposal or
+audit record produces a warning, and the snapshot preserves its original bytes.
+If the gate creates its proposal lock while backup is copying approval state,
+backup aborts so the operator can retry. The manifest covers the approval files
+like every other payload file.
 
-Restore retains the audit log unchanged as evidence. It closes each `pending`
-proposal as `closed_by_recovery` and records `closed_from_status` and
-`closed_at`. The approval CLI accepts only `pending`, so a recovered proposal
+Restore retains a healthy audit log unchanged. It moves damaged proposal files
+and a damaged audit log into an `approvals/damaged-*` directory and reports that
+location. The CLI does not load proposals from that directory. The next approval
+event creates a fresh audit log if the previous one was moved. Subsequent
+snapshots include the quarantined evidence.
+
+Restore closes each valid `pending` proposal as `closed_by_recovery` and records
+`closed_from_status` and `closed_at`. The approval CLI accepts only `pending`, so a recovered proposal
 cannot be approved. Proposals in `applying` or `outcome_unknown` keep that status
 and also cannot be approved; check the restored store before submitting the write
 again. Approved, rejected, refused and closed proposals remain as history. If a
@@ -119,8 +127,10 @@ recovered store by pointing clients at the restored configuration.
 
 [Isolated integration tests](../tests/shared_memory/ops/test_recovery_integration.py)
 cover active and archived fixtures, WAL-only committed data and two successive
-restores. They also reject unindexed Markdown, corrupted payloads and existing
-restore destinations. The approval-state cases retain the audit log and terminal
-proposals, close a pending proposal as `closed_by_recovery`, and confirm that
-neither it nor an `outcome_unknown` proposal reaches confirmation after recovery.
+restores. They preserve ignored Markdown in a natively indexed store and reject
+unindexed Markdown eligible for indexing, corrupted payloads and existing restore
+destinations. The approval-state cases preserve and quarantine damaged records,
+retain the healthy audit log and terminal proposals, close a pending proposal as
+`closed_by_recovery`, and confirm that neither it nor an `outcome_unknown`
+proposal reaches confirmation after recovery.
 Resubmitting the same write creates a new proposal instead of reusing either one.
