@@ -39,8 +39,11 @@ uv run --locked memory-ops export \
   "$HOME/SharedMemory" "$HOME/SharedMemoryExports/<identifier>"
 ```
 
-On success, `ops` prints the destination path as the last stdout line; the
-native `okf export --json` diagnostics appear before it.
+The export stages its bundles in a private directory next to the destination.
+It publishes the destination after every project succeeds. A failed export
+removes the staged bundles and can be retried at the same destination. On
+success, `ops` prints the destination path as the last stdout line after the
+native `okf export --json` diagnostics.
 
 Then validate each bundle with `uv run --locked --no-sync basic-memory okf check <bundle> --json` and verify
 the result independently with a generic Markdown/YAML reader. The [integration

@@ -75,7 +75,7 @@ and also cannot be approved; check the restored store before submitting the writ
 again. Approved, rejected, refused and closed proposals remain as history. If a
 write is still wanted after recovery, submit a new proposal.
 
-The gate configuration is outside the snapshot. After activation, point it at
+The gate configuration is outside the snapshot. During activation, point it at
 the restored paths: `BASIC_MEMORY_CONFIG_DIR` to `<destination>/state`,
 `proposals_dir` to `<destination>/approvals`, and `audit_log` to
 `<destination>/approval-audit.jsonl`. The decision is recorded in
@@ -120,8 +120,21 @@ vectors. For an older text-only snapshot, follow the
 with `BASIC_MEMORY_CONFIG_DIR` pointing to the restored `state` directory.
 Indexing refreshes technical database timestamps, including
 `note_content.updated_at`, and preserves note bodies, checksums, revision
-counters and authored lifecycle metadata such as `last_activity`. Activate a
-recovered store by pointing clients at the restored configuration.
+counters and authored lifecycle metadata such as `last_activity`.
+
+## Activate the restored store
+
+Close the affected client sessions and point their approval gate at the
+[restored configuration](#approval-state). Update the shared client instructions
+that invoke the [observation append recipe](shared-memory-observations.md#append-recipe)
+to pass the absolute path `<destination>/observations/observations.jsonl`.
+Replace the old observation write permission in each client's sandbox with
+exactly `<destination>/observations`. Keep the store root, notes, state and
+approval paths outside the writable roots.
+
+Start fresh client sessions so they use both new paths. When a client next
+records a real handover observation, confirm that it appears in the restored
+log and in the next backup of `<destination>`.
 
 ## Tests
 

@@ -13,7 +13,7 @@ import pytest
 import sqlite_vec
 import yaml
 
-from shared_memory.ops import export
+from shared_memory.ops import export, portable_export
 
 PERSONAL = "personal"
 ALPHA = "alpha"
@@ -289,6 +289,28 @@ def test_export_refuses_existing_destination(store: Path, tmp_path: Path) -> Non
         export(store, destination)
 
 
+def test_failed_export_can_be_retried_at_the_same_destination(store, tmp_path, monkeypatch):
+    destination = tmp_path / "export"
+    run = subprocess.run
+
+    def fail_after_first_bundle(arguments, **kwargs):
+        assert not destination.exists()
+        if arguments[5] == PERSONAL:
+            assert (Path(arguments[3]).parent / ALPHA / "index.md").is_file()
+            raise subprocess.CalledProcessError(1, arguments)
+        return run(arguments, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(portable_export.subprocess, "run", fail_after_first_bundle)
+        with pytest.raises(subprocess.CalledProcessError):
+            export(store, destination)
+
+    assert not destination.exists()
+    assert not list(tmp_path.glob(".export-*.tmp"))
+    assert export(store, destination) == destination
+    assert {path.name for path in (destination / "bundles").iterdir()} == {PERSONAL, ALPHA}
+
+
 @pytest.mark.parametrize(
     "bad_name", ["../outside", "../../etc", "a/b", "/tmp/absolute", "..", ".", "", "a\\b", "a\x00b"]
 )
@@ -313,8 +335,26 @@ def test_export_rejects_unsafe_project_names(tmp_path: Path, bad_name: str) -> N
     assert not (tmp_path / "outside").exists()
 
 
-def test_export_multi_project_stays_within_bundle_root(store: Path, tmp_path: Path) -> None:
+def test_export_preserves_destination_created_before_publication(store, tmp_path, monkeypatch):
     destination = tmp_path / "export"
+    publish = portable_export._publish
+
+    def publish_after_destination_created(staging, target):
+        target.mkdir()
+        publish(staging, target)
+
+    monkeypatch.setattr(portable_export, "_publish", publish_after_destination_created)
+    with pytest.raises(FileExistsError):
+        export(store, destination)
+
+    assert list(destination.iterdir()) == []
+    assert not list(tmp_path.glob(".export-*.tmp"))
+
+
+@pytest.mark.parametrize("max_length", [False, True])
+def test_export_multi_project_stays_within_bundle_root(store: Path, tmp_path: Path, max_length: bool) -> None:
+    name = "x" * os.pathconf(tmp_path, "PC_NAME_MAX") if max_length else "export"
+    destination = tmp_path / name
 
     assert export(store, destination) == destination
 
