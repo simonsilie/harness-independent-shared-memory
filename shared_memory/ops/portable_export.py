@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 
 def export(source: Path, destination: Path) -> Path:
@@ -12,7 +13,6 @@ def export(source: Path, destination: Path) -> Path:
     source, destination = source.resolve(), destination.resolve()
     config = json.loads((source / "state/config.json").read_text())
     names = sorted(config["projects"])
-    bundles = destination / "bundles"
     for name in names:
         # A single safe path segment keeps every bundle target under bundles/;
         # reject separators, absolute paths, backslashes and NUL bytes.
@@ -27,12 +27,19 @@ def export(source: Path, destination: Path) -> Path:
         "BASIC_MEMORY_AUTO_UPDATE": "false",
         "HF_HUB_OFFLINE": "1",
     }
-    destination.mkdir(mode=0o700, parents=True, exist_ok=False)
+    if destination.exists():
+        raise FileExistsError(f"Export destination exists: {destination}")
+    destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     executable = Path(sys.executable).with_name("basic-memory")
-    for name in names:
-        subprocess.run(
-            [str(executable), "okf", "export", str(bundles / name), "--project", name, "--json"],
-            env=env,
-            check=True,
-        )
+    with TemporaryDirectory(prefix=f".{destination.name}.", suffix=".tmp", dir=destination.parent) as staging:
+        bundles = Path(staging) / "bundles"
+        for name in names:
+            subprocess.run(
+                [str(executable), "okf", "export", str(bundles / name), "--project", name, "--json"],
+                env=env,
+                check=True,
+            )
+        if destination.exists():
+            raise FileExistsError(f"Export destination exists: {destination}")
+        Path(staging).rename(destination)
     return destination

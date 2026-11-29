@@ -12,10 +12,13 @@ using existing Python and filesystem tools; no installed writer or hook is neede
   handover, or an owner reminder/correction. Do this before ending the relevant
   turn, without asking for individual observation approval. Do not manufacture
   opportunities or treat an empty startup search as a missed handover.
-- Write to `$HOME/SharedMemory/observations/observations.jsonl`, outside the
-  repositories and indexed note roots. This is observation metadata, separate
-  from knowledge entries and temporary notes. Do not save it through `bm_write`,
-  copy transcripts or secrets, or promote handover content into durable memory.
+- Write to the active store's `observations/observations.jsonl`, normally
+  `$HOME/SharedMemory/observations/observations.jsonl`, outside repositories and
+  indexed note roots. For a recovered store, use the explicit log path from the
+  [restore cutover](productive-backup.md#activate-the-restored-store).
+  This is observation metadata, separate from knowledge entries and temporary
+  notes. Do not save it through `bm_write`, copy transcripts or secrets, or
+  promote handover content into durable memory.
 - Each line is one JSON object with exactly these fields: `timestamp` (current
   UTC ISO 8601), `project`, `handover_id`, `from_client`, `to_client`,
   `found_without_reminder` (`yes`, `no`, `unknown`), `continuation` (`successful`,
@@ -51,6 +54,8 @@ using existing Python and filesystem tools; no installed writer or hook is neede
 
 Run this Python code with the existing interpreter (for example as the code
 argument to `python3 -c`), supplying the observation JSON on standard input.
+For a recovered store, pass its absolute log path as the first argument after
+the code, as in `python3 -c '<append recipe>' '/path/to/restored-store/observations/observations.jsonl'`.
 The lock covers the complete encoded record, including embedded newlines and
 non-ASCII text; closing the stream releases it, including on process failure.
 All participating sessions must use this protocol. It prevents concurrent
@@ -65,9 +70,8 @@ from pathlib import Path
 
 record = json.load(sys.stdin)
 payload = (json.dumps(record, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
-path = Path.home() / "SharedMemory/observations/observations.jsonl"
-os.umask(0o077)
-with path.open("ab") as stream:
+path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path.home() / "SharedMemory/observations/observations.jsonl"
+with os.fdopen(os.open(path, os.O_WRONLY | os.O_APPEND), "ab") as stream:
     fcntl.flock(stream, fcntl.LOCK_EX)
     stream.write(payload)
     stream.flush()

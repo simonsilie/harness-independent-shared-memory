@@ -254,6 +254,43 @@ def test_round_trip_preserves_unicode_line_separator_in_audit_record(store, tmp_
     assert (target / "approval-audit.jsonl").read_bytes() == config.audit_log.read_bytes()
 
 
+def test_observation_append_after_restore_is_included_in_next_backup(store, tmp_path):
+    relative_log = Path("observations/observations.jsonl")
+    original = (store / relative_log).read_bytes()
+    archive, target = tmp_path / "backup", tmp_path / "restored"
+    backup(store, archive)
+    restore(archive, target)
+
+    guide = Path(__file__).resolve().parents[3] / "docs/shared-memory-observations.md"
+    recipe = guide.read_text().split("```python\n", 1)[1].split("```", 1)[0]
+    observation = {
+        "timestamp": "2026-11-29T08:00:00Z",
+        "project": "personal",
+        "handover_id": "example-handover",
+        "from_client": "opencode",
+        "to_client": "codex",
+        "found_without_reminder": "yes",
+        "continuation": "successful",
+        "problem_or_assistance": None,
+        "session_reference": None,
+        "owner_feedback": None,
+    }
+    subprocess.run(
+        [sys.executable, "-c", recipe, str(target / relative_log)],
+        input=json.dumps(observation),
+        text=True,
+        check=True,
+        timeout=10,
+    )
+
+    next_archive = tmp_path / "next-backup"
+    backup(target, next_archive)
+    expected = original + (json.dumps(observation) + "\n").encode()
+    assert (target / relative_log).read_bytes() == expected
+    assert (next_archive / relative_log).read_bytes() == expected
+    assert (store / relative_log).read_bytes() == original
+
+
 @pytest.mark.parametrize("note_suffix", [".md", ".markdown", ".MARKDOWN"])
 def test_round_trip_preserves_content_and_live_store(store, tmp_path, note_suffix):
     before = inventory(store)
