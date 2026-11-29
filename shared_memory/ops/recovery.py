@@ -9,12 +9,15 @@ import shutil
 import sqlite3
 import stat
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+from basic_memory.ignore_utils import DEFAULT_IGNORE_PATTERNS, _parse_ignore_pattern_line
+from basic_memory.index.local_project import scan_local_project_index_files
 from basic_memory.runtime.storage import runtime_file_path_is_markdown_note
+from loguru import logger
 
 APPROVAL_DIRECTORY = "approvals"
 APPROVAL_AUDIT_LOG = "approval-audit.jsonl"
@@ -162,8 +165,20 @@ def _copy_approval_state(source: Path, staging: Path) -> None:
                 raise ValueError("Approval state was initialized during backup; retry into a new destination")
 
 
+def _ignore_patterns(path: Path) -> Iterator[str]:
+    with path.open(encoding="utf-8-sig") as stream:
+        for line in stream:
+            if (pattern := _parse_ignore_pattern_line(line)) is not None:
+                yield pattern
+
+
 def validate_notes(root: Path, *, destination: Path | None = None) -> None:
     config = json.loads((root / "state/config.json").read_text())
+    # The native loader resolves .bmignore from the process environment, which may point to the live store.
+    try:
+        global_patterns = set(_ignore_patterns(root / "state/.bmignore")) or DEFAULT_IGNORE_PATTERNS
+    except OSError, UnicodeError:
+        global_patterns = DEFAULT_IGNORE_PATTERNS
     with read_database(root / "state/memory.db") as connection:
         if connection.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
             raise ValueError("SQLite integrity check failed")
@@ -185,56 +200,69 @@ def validate_notes(root: Path, *, destination: Path | None = None) -> None:
                 path = contained(project_root, project_root / note["file_path"])
                 if digest(path) != note["db_checksum"] or path.read_bytes() != note["markdown_content"].encode():
                     raise ValueError(f"File/database mismatch: {path}")
-            markdown_paths = {
-                path.relative_to(project_root).as_posix()
-                for path in project_root.rglob("*")
-                if runtime_file_path_is_markdown_note(path.name) and path.is_file()
-            }
-            if markdown_paths != {note["file_path"] for note in notes}:
+            project_patterns = global_patterns.copy()
+            try:
+                project_patterns.update(_ignore_patterns(project_root / ".gitignore"))
+            except OSError, UnicodeError:
+                # The native loader keeps rules already read from a project's .gitignore.
+                pass
+            scan = scan_local_project_index_files(
+                project_root,
+                ignore_patterns=project_patterns,
+                strict=True,
+            )
+            markdown_paths = {path for path in scan.file_paths if runtime_file_path_is_markdown_note(path)}
+            if markdown_paths - {note["file_path"] for note in notes}:
                 raise ValueError(f"Unindexed or missing Markdown in {project['name']}")
 
 
-def validate_approval_state(root: Path) -> None:
+def check_approval_state(root: Path, *, restoring: bool = False) -> None:
+    damaged: dict[Path, str] = {}
     audit = root / APPROVAL_AUDIT_LOG
     if audit.exists():
-        for line in audit.read_text(encoding="utf-8").split("\n"):
-            if not line.strip():
-                continue
-            try:
-                record = json.loads(line)
-            except json.JSONDecodeError as error:
-                raise ValueError(f"Invalid approval audit record: {error}") from error
-            if not isinstance(record, dict):
-                raise ValueError("Approval audit record is not an object")
+        with audit.open("rb") as stream:
+            for number, line in enumerate(stream, 1):
+                if not line.endswith(b"\n"):
+                    damaged[audit] = f"Approval audit record on line {number} has no terminating LF"
+                    break
+                if not line.strip():
+                    continue
+                try:
+                    record = json.loads(line.decode("utf-8"))
+                except ValueError, RecursionError:
+                    damaged[audit] = f"Invalid approval audit record on line {number}"
+                    break
+                if not isinstance(record, dict):
+                    damaged[audit] = f"Approval audit record on line {number} is not an object"
+                    break
     proposals = root / APPROVAL_DIRECTORY
-    if not proposals.exists():
-        return
     for path in sorted(proposals.glob("*.json")):
         try:
-            proposal = json.loads(path.read_text())
-        except json.JSONDecodeError as error:
-            raise ValueError(f"Invalid approval proposal {path.name}: {error}") from error
+            proposal = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError, RecursionError:
+            proposal = None
         if (
             not isinstance(proposal, dict)
             or proposal.get("id") != path.stem
             or not isinstance(proposal.get("status"), str)
         ):
-            raise ValueError(f"Invalid approval proposal {path.name}")
+            damaged[path] = f"Invalid approval proposal {path.name}"
+        elif restoring and proposal["status"] == "pending":
+            proposal["status"] = CLOSED_BY_RECOVERY
+            proposal["closed_from_status"] = "pending"
+            proposal["closed_at"] = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+            path.write_text(json.dumps(proposal, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
-
-def close_open_proposals(root: Path) -> None:
-    """Close pending proposals so a restored snapshot cannot replay them."""
-    proposals = root / APPROVAL_DIRECTORY
-    if not proposals.exists():
-        return
-    for path in sorted(proposals.glob("*.json")):
-        proposal = json.loads(path.read_text())
-        if proposal.get("status") != "pending":
-            continue
-        proposal["status"] = CLOSED_BY_RECOVERY
-        proposal["closed_from_status"] = "pending"
-        proposal["closed_at"] = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-        path.write_text(json.dumps(proposal, indent=2, sort_keys=True) + "\n")
+    if damaged and restoring:
+        proposals.mkdir(mode=0o700, exist_ok=True)
+        quarantine = Path(tempfile.mkdtemp(prefix="damaged-", dir=proposals))
+        for path, reason in damaged.items():
+            target = quarantine / path.name
+            path.rename(target)
+            logger.warning("{}; original preserved at {}", reason, target.relative_to(root))
+    else:
+        for path, reason in damaged.items():
+            logger.warning("{}; snapshot retains {} unchanged", reason, path.relative_to(root))
 
 
 def backup(source: Path, destination: Path) -> None:
@@ -287,7 +315,7 @@ def backup(source: Path, destination: Path) -> None:
         if config_path.read_bytes() != config_bytes:
             raise ValueError("Configuration changed during backup; retry into a new destination")
         validate_notes(staging)
-        validate_approval_state(staging)
+        check_approval_state(staging)
         sidecars = sorted(path.name for path in (staging / "state").glob("memory.db-*"))
         if sidecars:
             raise ValueError(f"Unexpected snapshot sidecars: {', '.join(sidecars)}")
@@ -331,7 +359,6 @@ def restore(archive: Path, destination: Path, *, expected_manifest_digest: str |
         if actual != manifest["files"]:
             raise ValueError("Backup manifest mismatch")
         validate_notes(staging)
-        validate_approval_state(staging)
         config_path = staging / "state/config.json"
         config = json.loads(config_path.read_text())
         with closing(sqlite3.connect(staging / "state/memory.db")) as connection, connection:
@@ -340,7 +367,7 @@ def restore(archive: Path, destination: Path, *, expected_manifest_digest: str |
                 project["path"] = str(destination / relative)
                 connection.execute("UPDATE project SET path=? WHERE name=?", (project["path"], name))
         config_path.write_text(json.dumps(config, indent=2) + "\n")
-        close_open_proposals(staging)
+        check_approval_state(staging, restoring=True)
         validate_notes(staging, destination=destination)
         staging.rename(destination)
     except BaseException:
