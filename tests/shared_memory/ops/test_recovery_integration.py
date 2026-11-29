@@ -254,9 +254,11 @@ def test_round_trip_preserves_unicode_line_separator_in_audit_record(store, tmp_
     assert (target / "approval-audit.jsonl").read_bytes() == config.audit_log.read_bytes()
 
 
-def test_observation_append_after_restore_is_included_in_next_backup(store, tmp_path):
+@pytest.mark.parametrize("terminator", [b"\n", b""])
+def test_observation_append_after_restore_is_included_in_next_backup(store, tmp_path, terminator):
     relative_log = Path("observations/observations.jsonl")
-    original = (store / relative_log).read_bytes()
+    original = (store / relative_log).read_bytes().removesuffix(b"\n") + terminator
+    (store / relative_log).write_bytes(original)
     archive, target = tmp_path / "backup", tmp_path / "restored"
     backup(store, archive)
     restore(archive, target)
@@ -285,7 +287,7 @@ def test_observation_append_after_restore_is_included_in_next_backup(store, tmp_
 
     next_archive = tmp_path / "next-backup"
     backup(target, next_archive)
-    expected = original + (json.dumps(observation) + "\n").encode()
+    expected = original.removesuffix(b"\n") + b"\n" + (json.dumps(observation) + "\n").encode()
     assert (target / relative_log).read_bytes() == expected
     assert (next_archive / relative_log).read_bytes() == expected
     assert (store / relative_log).read_bytes() == original

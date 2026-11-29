@@ -306,7 +306,7 @@ def test_failed_export_can_be_retried_at_the_same_destination(store, tmp_path, m
             export(store, destination)
 
     assert not destination.exists()
-    assert not list(tmp_path.glob(".export.*.tmp"))
+    assert not list(tmp_path.glob(".export-*.tmp"))
     assert export(store, destination) == destination
     assert {path.name for path in (destination / "bundles").iterdir()} == {PERSONAL, ALPHA}
 
@@ -335,8 +335,26 @@ def test_export_rejects_unsafe_project_names(tmp_path: Path, bad_name: str) -> N
     assert not (tmp_path / "outside").exists()
 
 
-def test_export_multi_project_stays_within_bundle_root(store: Path, tmp_path: Path) -> None:
+def test_export_preserves_destination_created_before_publication(store, tmp_path, monkeypatch):
     destination = tmp_path / "export"
+    publish = portable_export._publish
+
+    def publish_after_destination_created(staging, target):
+        target.mkdir()
+        publish(staging, target)
+
+    monkeypatch.setattr(portable_export, "_publish", publish_after_destination_created)
+    with pytest.raises(FileExistsError):
+        export(store, destination)
+
+    assert list(destination.iterdir()) == []
+    assert not list(tmp_path.glob(".export-*.tmp"))
+
+
+@pytest.mark.parametrize("max_length", [False, True])
+def test_export_multi_project_stays_within_bundle_root(store: Path, tmp_path: Path, max_length: bool) -> None:
+    name = "x" * os.pathconf(tmp_path, "PC_NAME_MAX") if max_length else "export"
+    destination = tmp_path / name
 
     assert export(store, destination) == destination
 

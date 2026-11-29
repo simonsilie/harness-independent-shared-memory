@@ -56,8 +56,8 @@ Run this Python code with the existing interpreter (for example as the code
 argument to `python3 -c`), supplying the observation JSON on standard input.
 For a recovered store, pass its absolute log path as the first argument after
 the code, as in `python3 -c '<append recipe>' '/path/to/restored-store/observations/observations.jsonl'`.
-The lock covers the complete encoded record, including embedded newlines and
-non-ASCII text; closing the stream releases it, including on process failure.
+The lock covers the complete encoded record and any missing final LF from the
+previous append. Closing the stream releases the lock, including on process failure.
 All participating sessions must use this protocol. It prevents concurrent
 interleaving, not disk failure or a process being killed midway through a write.
 
@@ -71,8 +71,12 @@ from pathlib import Path
 record = json.load(sys.stdin)
 payload = (json.dumps(record, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
 path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path.home() / "SharedMemory/observations/observations.jsonl"
-with os.fdopen(os.open(path, os.O_WRONLY | os.O_APPEND), "ab") as stream:
+with os.fdopen(os.open(path, os.O_RDWR | os.O_APPEND), "a+b") as stream:
     fcntl.flock(stream, fcntl.LOCK_EX)
+    if stream.seek(0, os.SEEK_END):
+        stream.seek(-1, os.SEEK_END)
+        if stream.read(1) != b"\n":
+            payload = b"\n" + payload
     stream.write(payload)
     stream.flush()
 ```

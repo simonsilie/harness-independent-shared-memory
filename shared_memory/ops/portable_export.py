@@ -1,11 +1,30 @@
 """Portable OKF export of every configured project in a local store."""
 
+import ctypes
 import json
 import os
 import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+
+def _publish(staging: Path, destination: Path) -> None:
+    libc = ctypes.CDLL(None, use_errno=True)
+    source_path, target_path = os.fsencode(staging), os.fsencode(destination)
+    # A normal rename can replace an empty directory created after the existence check.
+    if sys.platform == "darwin":
+        rename_excl = 0x00000004
+        result = libc.renamex_np(source_path, target_path, rename_excl)
+    elif sys.platform == "linux":
+        at_fdcwd = -100
+        rename_noreplace = 1
+        result = libc.renameat2(at_fdcwd, source_path, at_fdcwd, target_path, rename_noreplace)
+    else:
+        raise NotImplementedError("Atomic export publication requires macOS or Linux")
+    if result != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), destination)
 
 
 def export(source: Path, destination: Path) -> Path:
@@ -31,7 +50,7 @@ def export(source: Path, destination: Path) -> Path:
         raise FileExistsError(f"Export destination exists: {destination}")
     destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     executable = Path(sys.executable).with_name("basic-memory")
-    with TemporaryDirectory(prefix=f".{destination.name}.", suffix=".tmp", dir=destination.parent) as staging:
+    with TemporaryDirectory(prefix=".export-", suffix=".tmp", dir=destination.parent) as staging:
         bundles = Path(staging) / "bundles"
         for name in names:
             subprocess.run(
@@ -39,7 +58,5 @@ def export(source: Path, destination: Path) -> Path:
                 env=env,
                 check=True,
             )
-        if destination.exists():
-            raise FileExistsError(f"Export destination exists: {destination}")
-        Path(staging).rename(destination)
+        _publish(Path(staging), destination)
     return destination
