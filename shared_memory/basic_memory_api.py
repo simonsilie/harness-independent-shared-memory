@@ -1,7 +1,7 @@
 """The only place this repository imports Basic Memory internals.
 
 These modules are not a public API and can change in any release. Keeping the
-imports here lets `tests/shared_memory/approval_gate/test_basic_memory_api.py` pin the
+imports here lets `tests/shared_memory/test_basic_memory_api.py` pin the
 behavior the gate and `memory-ops` rely on, so an upgrade fails there with a targeted test.
 """
 

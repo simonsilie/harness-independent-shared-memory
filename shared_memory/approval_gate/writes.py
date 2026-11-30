@@ -6,8 +6,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, NotRequired, TypedDict, cast
 from uuid import UUID
 
-from . import ProposalError
-from .basic_memory_api import (
+from ..basic_memory_api import (
     RUNTIME_MARKDOWN_FILE_SUFFIXES,
     ParseError,
     ProjectById,
@@ -21,6 +20,7 @@ from .basic_memory_api import (
     split_project_permalink_prefix,
     valid_project_path_value,
 )
+from . import ProposalError
 
 # Client-supplied MCP tool arguments: arbitrary JSON that each function validates for the keys it uses.
 type ToolArguments = dict[str, Any]

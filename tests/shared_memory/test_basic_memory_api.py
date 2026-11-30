@@ -1,7 +1,7 @@
 """Contract tests for the Basic Memory internals the approval gate and `memory-ops` rely on.
 
 A failure here after a Basic Memory upgrade names the internal that changed;
-adjust `shared_memory.approval_gate.basic_memory_api` before trusting the gate or backups again.
+adjust `shared_memory.basic_memory_api` before trusting the gate or backups again.
 """
 
 from importlib.metadata import version
@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from shared_memory.approval_gate.basic_memory_api import (
+from shared_memory.basic_memory_api import (
     DEFAULT_IGNORE_PATTERNS,
     RUNTIME_MARKDOWN_FILE_SUFFIXES,
     ParseError,

@@ -13,9 +13,8 @@ from typing import Any, Iterator, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from . import ProposalError
+from . import ProposalError, warn
 from .config import Config
-from .native import warn
 from .writes import ProjectListing, ToolArguments, effective_metadata, pin_durable_target
 
 type ProposalStatus = Literal[
@@ -44,6 +43,20 @@ class Proposal(BaseModel):
     approved_at: str | None = None
     closed_from_status: str | None = None
     closed_at: str | None = None
+
+
+# Recovery closes restored pending proposals directly in the snapshot, outside this table.
+TRANSITIONS: dict[ProposalStatus, frozenset[ProposalStatus]] = {
+    "pending": frozenset({"applying", "rejected"}),
+    # Back to pending only when the native session failed before the write was submitted.
+    "applying": frozenset({"pending", "refused", "outcome_unknown", "approved"}),
+}
+
+
+def advance(proposal: Proposal, status: ProposalStatus) -> None:
+    if status not in TRANSITIONS.get(proposal.status, frozenset()):
+        raise ProposalError(f"Proposal is already {proposal.status}")
+    proposal.status = status
 
 
 def prepare(config: Config) -> None:

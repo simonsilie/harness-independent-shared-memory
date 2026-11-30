@@ -11,7 +11,7 @@ from typing import Any, Protocol
 
 import configargparse
 
-from . import ALLOWED_TOOLS, ProposalError, native
+from . import ALLOWED_TOOLS, ProposalError, native, warn
 from .config import Config, add_config_argument, load_config
 from .native import (
     ENVELOPE_KEYS,
@@ -21,7 +21,6 @@ from .native import (
     NativeClient,
     start_native,
     structured_data,
-    warn,
 )
 from .proposals import audit, create_or_reuse, prepare
 from .writes import NativeCall, list_projects, temporary_arguments
