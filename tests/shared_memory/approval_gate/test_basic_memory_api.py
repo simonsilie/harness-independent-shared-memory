@@ -1,7 +1,7 @@
-"""Contract tests for the Basic Memory internals the approval gate relies on.
+"""Contract tests for the Basic Memory internals the approval gate and `memory-ops` rely on.
 
 A failure here after a Basic Memory upgrade names the internal that changed;
-adjust `shared_memory.approval_gate.basic_memory_api` before trusting the gate again.
+adjust `shared_memory.approval_gate.basic_memory_api` before trusting the gate or backups again.
 """
 
 from importlib.metadata import version
@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from shared_memory.approval_gate.basic_memory_api import (
+    DEFAULT_IGNORE_PATTERNS,
     RUNTIME_MARKDOWN_FILE_SUFFIXES,
     ParseError,
     ProjectById,
@@ -18,8 +19,11 @@ from shared_memory.approval_gate.basic_memory_api import (
     has_frontmatter,
     memory_url_path,
     parse_frontmatter,
+    parse_ignore_pattern_line,
     parse_project,
     resolve_path_within_root,
+    runtime_file_path_is_markdown_note,
+    scan_local_project_index_files,
     split_project_permalink_prefix,
     valid_project_path_value,
 )
@@ -88,3 +92,32 @@ def test_resolve_path_within_root(tmp_path: Path) -> None:
         resolve_path_within_root(".", tmp_path, allow_root=False)
     with pytest.raises(ValueError):
         resolve_path_within_root("../a.md", tmp_path)
+
+
+def test_parse_ignore_pattern_line() -> None:
+    assert parse_ignore_pattern_line("# comment\n") is None
+    assert parse_ignore_pattern_line("\n") is None
+    assert parse_ignore_pattern_line("*.tmp  \r\n") == "*.tmp"
+    assert parse_ignore_pattern_line("\\#a#\n") == "#a#"
+    assert parse_ignore_pattern_line("notes/ \n") == "notes/"
+
+
+def test_default_ignore_patterns_is_an_extendable_set() -> None:
+    # Backup validation copies and extends the defaults per project.
+    assert isinstance(DEFAULT_IGNORE_PATTERNS, set)
+    assert ".git" in DEFAULT_IGNORE_PATTERNS
+
+
+def test_scan_local_project_index_files(tmp_path: Path) -> None:
+    (tmp_path / "a.md").write_text("a")
+    (tmp_path / "b.tmp").write_text("b")
+    (tmp_path / ".hidden").mkdir()
+    (tmp_path / ".hidden/c.md").write_text("c")
+    scan = scan_local_project_index_files(tmp_path, ignore_patterns={"*.tmp"}, strict=True)
+    assert set(scan.file_paths) == {"a.md"}
+
+
+def test_runtime_file_path_is_markdown_note() -> None:
+    assert runtime_file_path_is_markdown_note("notes/a.MD")
+    assert runtime_file_path_is_markdown_note("notes/a.markdown")
+    assert not runtime_file_path_is_markdown_note("notes/a.txt")

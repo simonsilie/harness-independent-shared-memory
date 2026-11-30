@@ -14,11 +14,14 @@ from contextlib import ExitStack, closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from basic_memory.ignore_utils import DEFAULT_IGNORE_PATTERNS, _parse_ignore_pattern_line
-from basic_memory.index.local_project import scan_local_project_index_files
-from basic_memory.runtime.storage import runtime_file_path_is_markdown_note
 from loguru import logger
 
+from ..approval_gate.basic_memory_api import (
+    DEFAULT_IGNORE_PATTERNS,
+    parse_ignore_pattern_line,
+    runtime_file_path_is_markdown_note,
+    scan_local_project_index_files,
+)
 from ..approval_gate.config import DEFAULT_CONFIG_PATH, load_config
 from .publication import publish
 
@@ -184,7 +187,7 @@ def _copy_approval_state(proposals: Path, audit: Path, staging: Path) -> None:
 def _ignore_patterns(path: Path) -> Iterator[str]:
     with path.open(encoding="utf-8-sig") as stream:
         for line in stream:
-            if (pattern := _parse_ignore_pattern_line(line)) is not None:
+            if (pattern := parse_ignore_pattern_line(line)) is not None:
                 yield pattern
 
 
