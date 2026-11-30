@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from shared_memory.approval_gate import ProposalError
+from shared_memory.approval_gate import ProposalError, cli
 from shared_memory.approval_gate.config import load_config
 
 BASE: dict[str, Any] = {
@@ -60,3 +60,18 @@ def test_integration_load_config_anchors_relative_paths_to_config(tmp_path: Path
     assert config.audit_log == tmp_path / "audit.jsonl"
     expected_executable = str(tmp_path / "bin/basic-memory") if executable.startswith("./") else executable
     assert config.native_command == [expected_executable, "mcp"]
+
+
+def test_integration_malformed_json_is_a_proposal_error(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    path.write_text('{"native_command":')
+    with pytest.raises(ProposalError, match="Invalid config"):
+        load_config(path)
+
+
+@pytest.mark.parametrize("content", ['{"native_command":', None])
+def test_owner_cli_reports_an_unusable_config(tmp_path: Path, content: str | None) -> None:
+    path = tmp_path / "config.json"
+    if content is not None:
+        path.write_text(content)
+    assert cli.main(["--config", str(path), "list"]) == 1

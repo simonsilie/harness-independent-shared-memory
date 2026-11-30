@@ -85,14 +85,14 @@ def main(argv: list[str] | None = None) -> int:
     reject_parser = commands.add_parser("reject")
     reject_parser.add_argument("proposal_id")
     args = parser.parse_args(argv)
-    config = load_config(args.config)
     try:
+        config = load_config(args.config)
         if args.command == "list":
             return command_list(config)
         if args.command == "approve":
             return command_approve(config, args.proposal_id)
         return command_reject(config, args.proposal_id)
-    except ProposalError as error:
+    except (OSError, ProposalError) as error:
         logger.error("{}", error)
         return 1
 
