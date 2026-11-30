@@ -26,8 +26,11 @@ from shared_memory.approval_gate.proposals import (
     save_proposal,
 )
 from shared_memory.approval_gate.writes import (
+    DIRECTORY_ALIASES,
+    PROJECT_ALIASES,
     NativeCall,
     ProjectListing,
+    aliased,
     effective_metadata,
     pin_durable_target,
     temporary_arguments,
@@ -298,6 +301,12 @@ def test_malformed_native_listing_is_a_visible_tool_error(
     response = asyncio.run(sut(request, config, tmp_path / "config.json", call_native))
 
     assert response.message["result"]["isError"]
+
+
+def test_aliased_follows_basic_memory_precedence() -> None:
+    assert aliased({"dir": "b", "folder": "a"}, DIRECTORY_ALIASES) == "a"
+    assert aliased({"directory": None, "folder": "a"}, DIRECTORY_ALIASES) is None
+    assert aliased({}, PROJECT_ALIASES) is None
 
 
 def test_malformed_frontmatter_is_reported():
