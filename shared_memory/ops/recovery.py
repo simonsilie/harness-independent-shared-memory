@@ -186,7 +186,7 @@ def _copy_approval_state(proposals: Path, audit: Path, staging: Path) -> None:
             if proposals_fd is None:
                 proposals_fd = _open_approval_path(stack, proposals, directory=True)
             if proposals_fd is not None and _open_optional(stack, proposals_fd, ".lock") is not None:
-                raise ValueError("Approval state was initialized during backup; retry into a new destination")
+                raise ValueError("Approval state was initialized during backup; retry once writes have settled")
 
 
 def _ignore_patterns(path: Path) -> Iterator[str]:
@@ -372,7 +372,7 @@ def backup(
             for name, project in config["projects"].items():
                 connection.execute("UPDATE project SET path=? WHERE name=?", (project["path"], name))
         if config_path.read_bytes() != config_bytes:
-            raise ValueError("Configuration changed during backup; retry into a new destination")
+            raise ValueError("Configuration changed during backup; retry once writes have settled")
         validate_notes(staging)
         check_approval_state(staging)
         _check_observations(staging)
