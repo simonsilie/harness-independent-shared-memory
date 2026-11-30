@@ -1,79 +1,55 @@
 # Harness-independent shared memory
 
 Keep project decisions, personal preferences and work handovers available when
-you switch between Codex, OpenCode and Claude Code. This setup is for one
-developer working across sessions and repositories on the same machine. You can
-leave a handover with the next step in Codex and pick it up in OpenCode. Other
-coding agents can connect if they support local MCP servers over stdio.
+you switch between Codex, OpenCode and Claude Code on one machine. Any coding
+agent that supports local MCP servers over stdio can connect.
 
 ## What this adds to Basic Memory
 
-Basic Memory already provides local Markdown notes, SQLite full-text search
-and access from multiple MCP clients. Its hybrid search combines keyword
-matches with embeddings generated locally by FastEmbed.
-[Basic Memory overview](https://docs.basicmemory.com/start-here/what-is-basic-memory)
+[Basic Memory](https://docs.basicmemory.com/start-here/what-is-basic-memory)
+provides local Markdown notes, hybrid search with local FastEmbed embeddings and
+access from multiple MCP clients. This repository adds:
 
-- **Project-scoped recall and handovers.** Shared client instructions keep
-  personal preferences and project decisions separate from unfinished work.
-  Agents search `personal` and the current project and manage the seven-day
-  inactivity window and archive for handovers. Topic queries use hybrid search
-  and exact lookups use text search.
+- **Project-scoped recall and handovers.** Shared client instructions separate
+  preferences and decisions from unfinished work, which expires after seven
+  days of inactivity.
   [Client instructions](docs/client-connections.md#tool-surface-and-instructions) ·
   [Handover lifecycle](docs/shared-memory-lifecycle.md)
-- **Terminal approval.** The MCP gate sends durable writes to the owner
-  for review and confirmation, while eligible temporary handovers can be saved
-  directly. The gate guards its MCP write path. Its protection depends on the
-  client's shell and filesystem permissions.
+- **Terminal approval.** An MCP gate sends durable writes to the owner for
+  confirmation and lets temporary handovers through. It guards only the MCP
+  path; shell and filesystem access depend on the client's permissions.
   [Approval policy](docs/adr/0013-technical-approval-for-durable-writes.md)
-- **Store snapshots and portable export.** `memory-ops` validates snapshots of
-  the notes, SQLite database and store configuration for same-version recovery.
-  It also runs Basic Memory's OKF export for every configured project. The
-  exported Markdown and YAML can be read independently.
+- **Snapshots and portable export.** `memory-ops` takes validated snapshots for
+  same-version recovery and exports every project as readable OKF bundles.
   [Backup and restore](docs/productive-backup.md) ·
   [Portable export](docs/portable-export.md)
 
 ## Quick start
 
-From a fresh checkout on macOS or Linux, sync the locked environment with `uv`.
-The checkout selects Python 3.14 and pins the official Basic Memory release.
+On macOS or Linux, sync the locked environment (Python 3.14, pinned Basic
+Memory) and create a private store at `~/SharedMemory` with a `personal` and an
+`example` project. `init` stops if the store already exists; for an existing
+store, [build its embeddings](docs/client-connections.md#build-embeddings-for-an-existing-store).
 
 ```sh
 uv sync --locked
-```
-
-Run a command with `--help` to see its environment variables. Command-line
-arguments take precedence.
-`LOGURU_LEVEL` controls which status messages appear on stderr.
-
-Run the init command from the repository root to create a private
-`~/SharedMemory` with separate directories for personal defaults and an example
-project. The command stops if the store already exists.
-
-```sh
 uv run --locked --no-sync memory-ops init
 ```
 
-For an existing store, [build embeddings for existing notes](docs/client-connections.md#build-embeddings-for-an-existing-store).
+Every command lists its environment variables under `--help`; command-line
+arguments take precedence. `LOGURU_LEVEL` controls the status messages on stderr.
 
 ### Connect your coding agent
 
-Copy the configuration template from the repository root if you have no local
-configuration yet.
+Copy the configuration template and replace its placeholders with absolute
+paths to your checkout and store. The gate and the owner CLI share this file.
+If you keep it elsewhere, [pass it to backups](docs/productive-backup.md#approval-state).
 
 ```sh
 cp shared_memory/approval_gate/config.example.json shared_memory/approval_gate/config.json
 ```
 
-Replace the placeholder paths in that file with absolute paths to your checkout
-and store. The proxy and the owner CLI share this configuration, including
-`BASIC_MEMORY_CONFIG_DIR`. The template uses `<store-root>/approvals` and
-`<store-root>/approval-audit.jsonl`. If you keep the gate configuration in a
-different file, [pass that file to backups](docs/productive-backup.md#approval-state).
-The launcher uses the environment created by
-`uv sync --locked` during setup.
-
-The gate keeps `bm_project` available for discovery and recent activity.
-Add projects through the CLI with their notes directories under `~/SharedMemory`.
+Add further projects through the Basic Memory CLI:
 
 ```sh
 BASIC_MEMORY_CONFIG_DIR="$HOME/SharedMemory/state" BASIC_MEMORY_FORCE_LOCAL=true \
@@ -83,8 +59,6 @@ BASIC_MEMORY_CONFIG_DIR="$HOME/SharedMemory/state" BASIC_MEMORY_FORCE_LOCAL=true
 
 #### Generate Codex and OpenCode snippets
 
-From the checkout root, print the snippet for the client you want to configure:
-
 ```sh
 uv run --locked --no-sync python -m shared_memory.approval_gate.snippet \
   --client codex --config shared_memory/approval_gate/config.json
@@ -93,24 +67,16 @@ uv run --locked --no-sync python -m shared_memory.approval_gate.snippet \
   --client opencode --config shared_memory/approval_gate/config.json
 ```
 
-Merge the Codex snippet into `~/.codex/config.toml` or the OpenCode snippet into
-`~/.config/opencode/opencode.jsonc`. If a local `basic_memory` entry already
-exists, update `command` and `args` for Codex, or `command` and `codemode`
-(`false`) for OpenCode. Keep existing tool permissions.
-When adding the OpenCode defaults, put them before existing permission rules so
-the existing rules take precedence.
-
-A project-local `basic_memory` entry can override the global launcher. Check
-which entry applies in the project where you will use the gate, and update that
-entry if needed. After saving, restart Codex or reload OpenCode. Then
-[verify the gate in a disposable project](docs/client-connections.md#configuration):
-a synthetic durable write should return a proposal without creating the note
-while approval is pending.
+Merge the output into `~/.codex/config.toml` or
+`~/.config/opencode/opencode.jsonc`. For an existing `basic_memory` entry,
+update `command` and `args` (Codex) or `command` and `codemode: false`
+(OpenCode), and keep existing tool permissions. Put the OpenCode defaults before
+existing permission rules so those still take precedence. A project-local
+`basic_memory` entry overrides the global one, so check which entry applies.
 
 **Claude Code**
 
-Register the server in user scope so you can use it across repositories. To
-replace an existing user-scope `basic_memory` entry, remove it first with
+Register the gate in user scope; remove an existing entry first with
 `claude mcp remove --scope user basic_memory`.
 
 ```sh
@@ -119,8 +85,8 @@ claude mcp add --scope user --transport stdio basic_memory \
     shared-memory-approval-gate --config "/path/to/checkout/shared_memory/approval_gate/config.json"
 ```
 
-To match the tool set above, merge these rules into `~/.claude/settings.json`.
-Keep existing rules and check the effective tool list after updating Basic Memory.
+Merge these rules into `~/.claude/settings.json` to match the tool set of the
+other clients, and recheck the tool list after Basic Memory updates.
 
 ```json
 {
@@ -140,18 +106,19 @@ Keep existing rules and check the effective tool list after updating Basic Memor
 }
 ```
 
-Start fresh sessions and check that each configured client lists `personal` and
-`example` with `bm_project`. Ask one client to propose a
-short durable test note in `example`. Run the command returned with the proposal
-in your own terminal, review the note and confirm it there. Then ask another
-client to find it. For daily use, give each client the
-[same recall and write instructions](docs/client-connections.md#tool-surface-and-instructions)
+### Verify
+
+Restart the clients and check that `bm_project` lists `personal` and `example`.
+Ask one client to propose a short durable note in `example`: it should return a
+proposal and an approval command, and the note must not exist yet. Run the
+command in your own terminal, confirm, and ask another client to find the note.
+For daily use, give every client the
+[shared instructions](docs/client-connections.md#tool-surface-and-instructions)
 and the [handover lifecycle rules](docs/shared-memory-lifecycle.md).
 
 ## Architecture
 
-`shared_memory/approval_gate/` holds the MCP proxy and owner approval CLI, and
-`shared_memory/ops/` holds `memory-ops`. Tests in `tests/` mirror both packages.
-The earlier recall evaluation and its records remain in the Git history.
+`shared_memory/approval_gate/` holds the MCP proxy and the owner approval CLI,
+`shared_memory/ops/` holds `memory-ops`, and `tests/` mirrors both.
 [Component diagram](docs/component-diagram.md) ·
 [Decision records](docs/adr/)

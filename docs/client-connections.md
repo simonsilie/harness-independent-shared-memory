@@ -1,58 +1,41 @@
 # Client connections
 
-Codex, OpenCode and Claude Code connect to the native Basic Memory service and
-the external store at `$HOME/SharedMemory` through the approval gate.
+Codex, OpenCode and Claude Code reach Basic Memory and the store at
+`$HOME/SharedMemory` through the approval gate. Set up each client as described
+in the [quick start](../README.md#quick-start).
 
 ## Configuration
 
-This checkout is all a client connection needs. Follow the
-[quick start](../README.md#quick-start): run `uv sync --locked`, create the
-store with `uv run --locked --no-sync memory-ops init`, copy
-`shared_memory/approval_gate/config.example.json` to
-`shared_memory/approval_gate/config.json` and generate each client's entry with the
-[snippet generator](../README.md#generate-codex-and-opencode-snippets). Verify the proxy against
-disposable stores with
-`uv run --locked --no-sync pytest -m integration tests/shared_memory/approval_gate`.
+Check the effective server entry of each client, including project-local
+overrides. Switching productive clients requires explicit owner approval. After
+a switch, restart the clients and verify the gate as in the quick start, using
+a disposable project. The proxy's own tests run against disposable stores:
 
-Check the effective server entry, including any project-local override, to see
-which command a client will use. Switching productive clients requires explicit
-owner approval. After a switch,
-restart each affected client and check that `bm_project` with `command="list"`
-returns the expected projects. To verify the gate, propose a synthetic durable
-note in a disposable project. Check that the client receives a proposal and the
-note is absent while approval is pending.
+```sh
+uv run --locked --no-sync pytest -m integration tests/shared_memory/approval_gate
+```
 
 ## Launcher
 
-`uv sync --locked` installs `shared-memory-approval-gate` into the checkout's
-`.venv/bin`. It starts the gate in front of the native server and requires
-terminal approval for durable writes. The snippet generator uses it. The
-launcher reads
-`shared_memory/approval_gate/config.json` or the file given with `--config` or
-`SHARED_MEMORY_APPROVAL_CONFIG`. It sets private file permissions and requires
-an existing store configuration. It enforces local routing and
-FastEmbed, leaving search mode to Basic Memory. With no configured default,
-Basic Memory uses hybrid search when the vector runtime is available and text
-search otherwise. The launcher disables reranking, automatic updates and
-Logfire and uses polling-based file watching.
+`shared-memory-approval-gate` reads `shared_memory/approval_gate/config.json`,
+or the file given with `--config` or `SHARED_MEMORY_APPROVAL_CONFIG`, and
+requires an existing store. It sets private file permissions and starts the
+native server with local routing, FastEmbed, polling file watching and no
+reranking, automatic updates or Logfire. It leaves the search mode unset, so
+Basic Memory uses hybrid search when vectors are available and text otherwise.
 
-The native process inherits only `HOME`, `PATH`, `TMPDIR`, `LANG`, `LC_ALL`
-and `LC_CTYPE` from the launcher or owner CLI. Set any additional settings the
-native process needs, such as `BASIC_MEMORY_CONFIG_DIR`, in the gate
-configuration's `env` object. Do not put model credentials there.
+The native process inherits only `HOME`, `PATH`, `TMPDIR`, `LANG`, `LC_ALL` and
+`LC_CTYPE`. Put any other setting it needs, such as `BASIC_MEMORY_CONFIG_DIR`,
+in the `env` object of the gate configuration, but no model credentials.
 
 ## Build embeddings for an existing store
 
-When moving a text-only store to hybrid search, remove `default_search_type`
-(previously `"text"`) from the store's `state/config.json` and
-`BASIC_MEMORY_DEFAULT_SEARCH_TYPE` from the launcher configuration's `env`
-object if set there. Leave the mode unset rather than setting it to `hybrid`
-so the native text fallback still works.
-
-Build the missing vectors from the checkout root. FastEmbed can download the
-model on first use and caches it under the store's state directory by default.
-The owner approval process uses local model files only, so a cold cache cannot
-start a download while the CLI waits for the write reply.
+To move a text-only store to hybrid search, remove `default_search_type` from
+the store's `state/config.json` and `BASIC_MEMORY_DEFAULT_SEARCH_TYPE` from the
+gate configuration's `env`. Leave the mode unset rather than `hybrid`, so the
+native text fallback keeps working. Then build the vectors from the checkout
+root; FastEmbed downloads the model on first use into the store's state
+directory:
 
 ```sh
 BASIC_MEMORY_CONFIG_DIR="$HOME/SharedMemory/state" \
@@ -62,9 +45,8 @@ BASIC_MEMORY_RERANKER_ENABLED=false \
   uv run --locked --no-sync basic-memory reindex --embeddings
 ```
 
-Restart the client to pick up the new launcher settings. Use a scoped
-`bm_search` without `mode` for topic recall and `mode="text"` for exact terms
-or to retry a query when semantic search is unavailable.
+Approved writes run with local model files only, so a cold cache cannot start a
+download while the owner CLI waits. Restart the clients afterwards.
 
 ## Optional dotfiles configuration
 
@@ -78,27 +60,30 @@ repository, shown here as `/path/to/dotfiles`. Other setups do not need it.
 | `/path/to/dotfiles/codex/shared-memory.toml` | Mergeable Codex server template; replace its absolute-path placeholder before use |
 | `$CODEX_HOME/config.toml`, normally `~/.codex/config.toml` | Actual Codex connection, merged without replacing unrelated machine settings |
 
-OpenCode expands `{env:HOME}` in the launcher command using its
-[configuration substitution](https://opencode.ai/docs/config/#env-vars).
-Codex receives the resolved absolute launcher path. Its server is optional
-(`required=false`) so memory startup failure does not block other work; tool
-approval mode remains `approve`. Memory content, SQLite state and model caches
-stay outside the dotfiles repository and Git.
+OpenCode expands `{env:HOME}` in the launcher command through its
+[configuration substitution](https://opencode.ai/docs/config/#env-vars); Codex
+gets the resolved absolute path. The Codex server is optional
+(`required=false`), so a memory outage does not block other work, and its tool
+approval mode stays `approve`. Memory content, SQLite state and model caches
+stay out of the dotfiles repository.
 
 ## Tool surface and instructions
 
-Clients expose exactly these Basic Memory tools for ordinary sessions:
-`bm_project`, `bm_search`, `bm_read`, `bm_write`. Native checksum-conditional
-updates use `bm_write`; delete and other native tools are not exposed.
-OpenCode keeps a wildcard deny and allows only these four exceptions. Ordinary
-coding tools remain available.
+Clients expose only `bm_project`, `bm_search`, `bm_read` and `bm_write`;
+checksum-conditional updates go through `bm_write`. OpenCode denies
+`basic_memory_*` by default and allows exactly these four.
 
-The shared instructions require project discovery, personal plus current-project
-recall at startup and as new topics arise, explicit active scopes, reading
-relevant hits, sources and conflict reporting, and visible nonblocking outages.
-Topic queries use hybrid search and exact lookups use text search.
-Durable findings and preferences require presenting concrete content and receiving
-explicit owner approval before saving. Temporary saves need no individual approval.
-The gate enforces terminal approval on its MCP write path.
-Seven-day inactivity and archive rules are caller responsibilities; see the
-[handover lifecycle](shared-memory-lifecycle.md).
+The shared instructions require:
+
+- project discovery, and recall from `personal` plus the current project at
+  startup and whenever a new topic comes up, with explicit scopes;
+- hybrid search for topics and `mode="text"` for exact terms or when semantic
+  search is unavailable;
+- reading relevant hits, citing sources, reporting conflicts and reporting
+  outages without blocking other work;
+- explicit owner approval of concrete content before saving durable findings or
+  preferences, which the gate enforces in the terminal; temporary saves need no
+  individual approval.
+
+The seven-day inactivity and archive rules are the client's responsibility; see
+the [handover lifecycle](shared-memory-lifecycle.md).
