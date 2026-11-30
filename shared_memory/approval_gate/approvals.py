@@ -112,7 +112,8 @@ def approve(
     _reserve(config, proposal)
     try:
         native_write(config, arguments)
-    except (OSError, ValueError) as error:
+    # A bare ValueError is a gate bug, not a write outcome; it propagates and leaves the proposal applying.
+    except (OSError, ProposalError) as error:
         _record_failure(config, proposal, error)
     _record_approval(config, proposal)
     return True

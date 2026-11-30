@@ -236,7 +236,7 @@ async def _native_write(config: Config, arguments: dict[str, Any]) -> None:
         write_submitted = True
         result = await client.call_tool("bm_write", arguments, APPROVAL_ENVELOPE)
         write_acknowledged = True
-    except (OSError, ValueError) as error:
+    except (OSError, ProposalError) as error:
         if not write_submitted:
             raise NativePreflightError(f"Native write was not submitted: {error}") from error
         raise
