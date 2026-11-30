@@ -4,9 +4,10 @@ import asyncio
 import json
 import shlex
 import sys
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import configargparse
 
@@ -16,6 +17,7 @@ from .native import (
     ENVELOPE_KEYS,
     MESSAGE_LIMIT,
     PROTOCOL_VERSION_KEY,
+    Forward,
     NativeClient,
     start_native,
     structured_data,
@@ -107,8 +109,8 @@ async def handle_write(
         audit(config, "write_refused", reason=reason, id=request.get("id"))
         return ClientReply(tool_response(request, reason, is_error=True))
     if request.get("id") is None:
-        audit(config, "unidentified_write_refused", proposal_id=proposal["id"])
-        text = f"Proposal {proposal['id']} created; send a request with an id to see it"
+        audit(config, "unidentified_write_refused", proposal_id=proposal.id)
+        text = f"Proposal {proposal.id} created; send a request with an id to see it"
         return ClientReply(tool_response(request, text, is_error=True))
     action = "Created" if created else "Reusing open"
     command = shlex.join(
@@ -119,33 +121,41 @@ async def handle_write(
             "--config",
             str(config_path.resolve()),
             "approve",
-            proposal["id"],
+            proposal.id,
         ]
     )
     checkout = shlex.quote(str(Path(__file__).resolve().parents[2]))
     text = (
-        f"{action} approval proposal {proposal['id']}. "
+        f"{action} approval proposal {proposal.id}. "
         "Nothing was written. Present this proposal to the owner; "
-        f"project: {proposal['project']}; expires: {proposal['expires_at']}; "
-        f"content hash: {proposal['content_hash']}. "
+        f"project: {proposal.project}; expires: {proposal.expires_at}; "
+        f"content hash: {proposal.content_hash}. "
         f"Owner approval command: (cd {checkout} && {command})"
     )
-    return ClientReply(tool_response(request, text, proposal_id=proposal["id"]))
+    return ClientReply(tool_response(request, text, proposal_id=proposal.id))
 
 
-async def _run_proxy(config: Config, config_path: Path) -> int:
-    prepare(config)
-    process = await start_native(config)
-    client = NativeClient(process)
-    loop = asyncio.get_running_loop()
-    client_in = asyncio.StreamReader(limit=MESSAGE_LIMIT)
-    await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(client_in), sys.stdin)
-    transport, protocol = await loop.connect_write_pipe(asyncio.streams.FlowControlMixin, sys.stdout)
-    client_out = asyncio.StreamWriter(transport, protocol, None, loop)
+class Native(Protocol):
+    """The part of `NativeClient` the relay uses, so tests can drive it without a native process."""
 
-    async def write_client(data: bytes) -> None:
-        client_out.write(data)
-        await client_out.drain()
+    async def send(self, message: dict[str, Any]) -> None: ...
+
+    async def call_tool(self, name: str, arguments: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]: ...
+
+    async def relay(self, forward: Forward | None = None) -> None: ...
+
+
+type WriteHandler = Callable[[dict[str, Any], NativeCall], Awaitable[ClientReply | NativeRequest]]
+
+
+async def serve(
+    client_in: asyncio.StreamReader,
+    write_client: Callable[[bytes], Awaitable[None]],
+    client: Native,
+    handle: WriteHandler,
+    close_native: Callable[[], Awaitable[None]],
+) -> int:
+    """Relay one client session to the native server until either side closes, and return the exit status."""
 
     async def emit(message: dict[str, Any]) -> None:
         await write_client((json.dumps(message, ensure_ascii=False) + "\n").encode())
@@ -158,7 +168,7 @@ async def _run_proxy(config: Config, config_path: Path) -> int:
 
     async def relay_write(message: dict[str, Any]) -> None:
         try:
-            reply = await handle_write(message, config, config_path, native_call(envelope(message)))
+            reply = await handle(message, native_call(envelope(message)))
         except OSError as error:
             reply = ClientReply(tool_response(message, f"Approval gate could not process bm_write: {error}", True))
         try:
@@ -227,20 +237,43 @@ async def _run_proxy(config: Config, config_path: Path) -> int:
                 warn("Timed out draining pending writes during proxy shutdown.")
                 status = 1
 
-        await native.shutdown_native(process)
+        await close_native()
         await asyncio.wait_for(replies, native.SHUTDOWN_TIMEOUT)
     except TimeoutError:
         warn("Native reply stream did not close during proxy shutdown.")
         status = 1
     except (ValueError, OSError) as error:
         warn(f"Proxy shutdown failed: {error}")
-        status = process.returncode or 1
+        status = 1
     finally:
         tasks = (requests, replies, *writes)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
     return status
+
+
+async def _run_proxy(config: Config, config_path: Path) -> int:
+    prepare(config)
+    process = await start_native(config)
+    loop = asyncio.get_running_loop()
+    client_in = asyncio.StreamReader(limit=MESSAGE_LIMIT)
+    await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(client_in), sys.stdin)
+    transport, protocol = await loop.connect_write_pipe(asyncio.streams.FlowControlMixin, sys.stdout)
+    client_out = asyncio.StreamWriter(transport, protocol, None, loop)
+
+    async def write_client(data: bytes) -> None:
+        client_out.write(data)
+        await client_out.drain()
+
+    async def handle(request: dict[str, Any], call_native: NativeCall) -> ClientReply | NativeRequest:
+        return await handle_write(request, config, config_path, call_native)
+
+    status = await serve(
+        client_in, write_client, NativeClient(process), handle, lambda: native.shutdown_native(process)
+    )
+    # A failed native shutdown reports the native exit status where there is one.
+    return (process.returncode or status) if status else 0
 
 
 def run_proxy(config: Config, config_path: Path) -> int:

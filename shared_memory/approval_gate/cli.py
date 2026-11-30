@@ -11,21 +11,21 @@ from loguru import logger
 from . import ProposalError
 from .approvals import approve, reject
 from .config import Config, add_config_argument, load_config
-from .proposals import expired, list_proposals
+from .proposals import Proposal, expired, list_proposals
 
 
-def show(proposal: dict[str, Any], arguments: dict[str, Any]) -> None:
+def show(proposal: Proposal, arguments: dict[str, Any]) -> None:
     content = arguments["content"]
     visible_content = "".join(
         character if character.isprintable() or character in "\n\t" else ascii(character)[1:-1] for character in content
     )
     options = {key: value for key, value in arguments.items() if key != "content"}
     sys.stdout.write(
-        f"Proposal: {proposal['id']}\n"
-        f"Project:  {json.dumps(proposal['project'])}\n"
-        f"Source:   {json.dumps(proposal.get('source'))}\n"
-        f"Expires:  {proposal['expires_at']}\n"
-        f"Hash:     {proposal['content_hash']}\n"
+        f"Proposal: {proposal.id}\n"
+        f"Project:  {json.dumps(proposal.project)}\n"
+        f"Source:   {json.dumps(proposal.source)}\n"
+        f"Expires:  {proposal.expires_at}\n"
+        f"Hash:     {proposal.content_hash}\n"
         f"Write arguments: {json.dumps(options, indent=2, sort_keys=True)}\n"
         f"--- content ---\n{visible_content}\n--- end ---\n"
     )
@@ -39,28 +39,26 @@ def confirm_in_terminal(prompt: str) -> bool:
 
 
 def command_list(config: Config) -> int:
-    proposals = [p for p in list_proposals(config) if p.get("status") in {"pending", "applying", "outcome_unknown"}]
+    proposals = [p for p in list_proposals(config) if p.status in {"pending", "applying", "outcome_unknown"}]
     if not proposals:
         sys.stdout.write("No pending proposals.\n")
         return 0
-    for proposal in sorted(proposals, key=lambda p: str(p.get("created_at"))):
-        state = proposal["status"]
+    for proposal in sorted(proposals, key=lambda p: p.created_at):
+        state: str = proposal.status
         if state == "pending":
             try:
                 if expired(proposal):
                     state = "EXPIRED"
             except ProposalError:
                 state = "INVALID"
-        sys.stdout.write(
-            f"{proposal.get('id')}  {proposal.get('project')}  {state}  expires {proposal.get('expires_at')}\n"
-        )
+        sys.stdout.write(f"{proposal.id}  {proposal.project}  {state}  expires {proposal.expires_at}\n")
     return 0
 
 
 def command_approve(config: Config, proposal_id: str, confirm: Callable[[str], bool] | None = None) -> int:
     decide = confirm or confirm_in_terminal
 
-    def review(proposal: dict[str, Any], arguments: dict[str, Any]) -> bool:
+    def review(proposal: Proposal, arguments: dict[str, Any]) -> bool:
         show(proposal, arguments)
         return decide("Approve this exact write? [y/N] ")
 

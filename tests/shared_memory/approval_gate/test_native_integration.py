@@ -184,24 +184,24 @@ def test_durable_write_requires_owner_approval_and_then_persists(proxy):
     assert not result.is_error
     assert not target.exists()
     (proposal,) = list_proposals(config)
-    assert result.structured_content["result"]["proposal_id"] == proposal["id"]
-    assert proposal["arguments"]["identifier"] == "durable/decision.md"
+    assert result.structured_content["result"]["proposal_id"] == proposal.id
+    assert proposal.arguments["identifier"] == "durable/decision.md"
     constrained = config.model_copy(update={"env": (config.env or {}) | {"BASIC_MEMORY_MCP_PROJECT": "alpha"}})
 
     with pytest.raises(ProposalError, match="address the approved project UUID"):
-        cli.command_approve(constrained, proposal["id"], confirm=lambda _: True)
+        cli.command_approve(constrained, proposal.id, confirm=lambda _: True)
 
-    assert list_proposals(config)[0]["status"] == "pending"
+    assert list_proposals(config)[0].status == "pending"
     assert not target.exists()
     assert not (root / "notes/alpha/durable/decision.md").exists()
     cache = root / "empty-model-cache"
     cache.mkdir()
     approval_config = config.model_copy(update={"env": (config.env or {}) | {"FASTEMBED_CACHE_PATH": str(cache)}})
-    assert cli.command_approve(approval_config, proposal["id"], confirm=lambda _: True) == 0
+    assert cli.command_approve(approval_config, proposal.id, confirm=lambda _: True) == 0
 
     assert target.exists()
     assert target.read_text().startswith("---\ntitle: Gated decision")
-    assert list_proposals(config)[0]["status"] == "approved"
+    assert list_proposals(config)[0].status == "approved"
 
 
 def test_approval_requires_the_accepted_markdown_revision(proxy):
@@ -220,9 +220,9 @@ def test_approval_requires_the_accepted_markdown_revision(proxy):
     (proposal,) = list_proposals(config)
 
     with pytest.raises(ProposalError, match="Check the native store.*Could not verify the accepted Markdown revision"):
-        cli.command_approve(config, proposal["id"], confirm=lambda _: True)
+        cli.command_approve(config, proposal.id, confirm=lambda _: True)
 
-    assert list_proposals(config)[0]["status"] == "outcome_unknown"
+    assert list_proposals(config)[0].status == "outcome_unknown"
     assert not (blocked_folder / "decision.md").exists()
 
 
@@ -247,14 +247,14 @@ def test_approval_records_definite_write_refusal(proxy, updates, code, capsys):
     (proposal,) = list_proposals(config)
 
     with pytest.raises(ProposalError, match=f"^Native bm_write refused \\({code}\\):"):
-        cli.command_approve(config, proposal["id"], confirm=lambda _: True)
+        cli.command_approve(config, proposal.id, confirm=lambda _: True)
 
-    assert list_proposals(config)[0]["status"] == "refused"
+    assert list_proposals(config)[0].status == "refused"
     assert target.read_bytes() == before
     assert json.loads(config.audit_log.read_text().splitlines()[-1])["event"] == "proposal_refused"
     capsys.readouterr()
     assert cli.command_list(config) == 0
-    assert proposal["id"] not in capsys.readouterr().out
+    assert proposal.id not in capsys.readouterr().out
 
 
 def test_temporary_handover_lifecycle_uses_the_proxy(proxy):
@@ -370,5 +370,5 @@ def test_durable_write_from_a_modern_protocol_client(proxy):
     assert result["resultType"] == "complete"
     assert not result["isError"], result["content"]
     (proposal,) = list_proposals(config)
-    assert result["structuredContent"]["result"]["proposal_id"] == proposal["id"]
+    assert result["structuredContent"]["result"]["proposal_id"] == proposal.id
     assert not target.exists()

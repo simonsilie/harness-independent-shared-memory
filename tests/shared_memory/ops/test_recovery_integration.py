@@ -156,7 +156,7 @@ def test_recovery_does_not_reuse_closed_or_uncertain_proposals(store, tmp_path):
         arguments = json.loads((target / "approvals" / f"{proposal_ids[status]}.json").read_text())["arguments"]
         proposal, created = create_or_reuse(config, arguments, listing)
         assert created
-        assert proposal["id"] != proposal_ids[status]
+        assert proposal.id != proposal_ids[status]
         assert json.loads((target / "approvals" / f"{proposal_ids[status]}.json").read_text())["status"] != "pending"
 
 
@@ -275,7 +275,7 @@ def test_backup_uses_the_gate_configuration(store, tmp_path, monkeypatch, select
     proposal, _ = create_or_reuse(
         config, {"project": project_id, "identifier": "durable/example.md", "content": "Synthetic proposal"}, listing
     )
-    filename = f"{proposal['id']}.json"
+    filename = f"{proposal.id}.json"
     archive, target = tmp_path / "backup", tmp_path / "restored"
 
     if selection == "default":
