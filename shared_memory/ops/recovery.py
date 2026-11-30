@@ -16,13 +16,13 @@ from pathlib import Path
 
 from loguru import logger
 
-from ..approval_gate.basic_memory_api import (
+from ..approval_gate.config import DEFAULT_CONFIG_PATH, load_config
+from ..basic_memory_api import (
     DEFAULT_IGNORE_PATTERNS,
     parse_ignore_pattern_line,
     runtime_file_path_is_markdown_note,
     scan_local_project_index_files,
 )
-from ..approval_gate.config import DEFAULT_CONFIG_PATH, load_config
 from .publication import publish
 
 APPROVAL_DIRECTORY = "approvals"

@@ -12,8 +12,8 @@ from uuid import uuid4
 
 from loguru import logger
 
+from ..basic_memory_api import resolve_path_within_root
 from . import ProposalError
-from .basic_memory_api import resolve_path_within_root
 from .config import Config
 
 # Leave search mode unset by default so Basic Memory can fall back to text.
