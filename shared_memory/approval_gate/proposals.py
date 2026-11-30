@@ -45,6 +45,20 @@ class Proposal(BaseModel):
     closed_at: str | None = None
 
 
+# Recovery closes restored pending proposals directly in the snapshot, outside this table.
+TRANSITIONS: dict[ProposalStatus, frozenset[ProposalStatus]] = {
+    "pending": frozenset({"applying", "rejected"}),
+    # Back to pending only when the native session failed before the write was submitted.
+    "applying": frozenset({"pending", "refused", "outcome_unknown", "approved"}),
+}
+
+
+def advance(proposal: Proposal, status: ProposalStatus) -> None:
+    if status not in TRANSITIONS.get(proposal.status, frozenset()):
+        raise ProposalError(f"Proposal is already {proposal.status}")
+    proposal.status = status
+
+
 def prepare(config: Config) -> None:
     config.proposals_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     config.proposals_dir.chmod(0o700)
