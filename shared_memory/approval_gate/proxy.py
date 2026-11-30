@@ -70,9 +70,44 @@ class GatedWrite:
     message: dict[str, Any]
 
 
-def route(message: dict[str, Any], *, batched: bool) -> ClientReply | NativeRequest | GatedWrite:
-    """Decide where one client message goes, without performing any I/O."""
-    if message.get("method") != "tools/call":
+# Deny by default, so a method added by a later MCP revision cannot reach native tools past the gate.
+ALLOWED_METHODS = frozenset(
+    {
+        "initialize",
+        "ping",
+        "server/discover",
+        "tools/list",
+        "tools/call",
+        "resources/list",
+        "resources/templates/list",
+        "resources/read",
+        "resources/subscribe",
+        "resources/unsubscribe",
+        "subscriptions/listen",
+        "prompts/list",
+        "prompts/get",
+        "completion/complete",
+        "logging/setLevel",
+        "tasks/get",
+        "tasks/list",
+        "tasks/result",
+        "tasks/cancel",
+    }
+)
+
+
+def route(message: dict[str, Any], *, batched: bool) -> ClientReply | NativeRequest | GatedWrite | None:
+    """Decide where one client message goes, without performing any I/O; ``None`` drops it."""
+    method = message.get("method")
+    # Replies to native server requests carry no method.
+    if "method" not in message or (isinstance(method, str) and method.startswith("notifications/")):
+        return NativeRequest(message)
+    if method not in ALLOWED_METHODS:
+        if message.get("id") is None:
+            return None
+        error = {"code": -32601, "message": f"Method {method!r} is not allowed by the approval gate"}
+        return ClientReply({"jsonrpc": "2.0", "id": message["id"], "error": error})
+    if method != "tools/call":
         return NativeRequest(message)
     params = message.get("params")
     if not isinstance(params, dict) or params.get("name") not in ALLOWED_TOOLS:
@@ -205,6 +240,8 @@ async def serve(
                             task = asyncio.create_task(relay_write(request))
                             writes.add(task)
                             task.add_done_callback(writes.discard)
+                        case None:
+                            warn(f"Dropping client notification with a disallowed method: {message.get('method')!r}")
         except (ValueError, OSError) as error:
             warn(f"Client-to-native relay stopped: {error}")
 

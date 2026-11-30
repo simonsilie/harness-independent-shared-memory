@@ -9,7 +9,7 @@ def call(name: Any, arguments: Any = None) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments or {}}}
 
 
-def refusal(reply: ClientReply | NativeRequest | GatedWrite) -> str:
+def refusal(reply: ClientReply | NativeRequest | GatedWrite | None) -> str:
     assert isinstance(reply, ClientReply)
     result = reply.message["result"]
     assert result["isError"]
@@ -22,6 +22,8 @@ def refusal(reply: ClientReply | NativeRequest | GatedWrite) -> str:
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
         {"jsonrpc": "2.0", "method": "notifications/initialized"},
         {"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+        {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}},
+        {"jsonrpc": "2.0", "id": "native-1", "result": {"roots": []}},
         call("bm_search"),
         call("bm_read"),
         call("bm_project", {"command": "list"}),
@@ -60,4 +62,15 @@ def test_single_write_goes_through_the_gate() -> None:
 def test_batched_write_is_refused() -> None:
     reply = route(call("bm_write", {"content": "x"}), batched=True)
     assert "Batched bm_write" in refusal(reply)
-    assert reply.message["id"] == 1
+    assert isinstance(reply, ClientReply) and reply.message["id"] == 1
+
+
+def test_unknown_method_is_refused() -> None:
+    reply = route({"jsonrpc": "2.0", "id": 7, "method": "tools/invoke", "params": {}}, batched=False)
+    assert isinstance(reply, ClientReply)
+    assert reply.message["id"] == 7
+    assert reply.message["error"]["code"] == -32601
+
+
+def test_unknown_method_without_id_is_dropped() -> None:
+    assert route({"jsonrpc": "2.0", "method": "tools/invoke", "params": {}}, batched=False) is None
