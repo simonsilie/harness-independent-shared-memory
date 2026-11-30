@@ -49,6 +49,11 @@ def contained(root: Path, path: Path) -> Path:
     return resolved
 
 
+# Agents can create files in the store while a backup runs. A planted symbolic link would copy data
+# from outside the store into the archive, and a FIFO would block the backup. A path check followed by
+# an open races with a swap of the entry, so the walk opens each entry relative to its already open
+# parent directory without following links, checks the type with fstat on that descriptor and reads
+# from it. O_NONBLOCK lets the open of a FIFO return so fstat can refuse it.
 _OPEN_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 
 
