@@ -1,4 +1,4 @@
-"""Owner CLI for listing, approving and rejecting durable-write proposals."""
+"""Owner CLI for listing, approving, rejecting and archiving durable-write proposals."""
 
 import json
 import sys
@@ -11,7 +11,7 @@ from loguru import logger
 from . import ProposalError
 from .approvals import approve, reject
 from .config import Config, add_config_argument, load_config
-from .proposals import Proposal, expired, list_proposals
+from .proposals import ARCHIVE_DIRECTORY, Proposal, archive_finished, expired, list_proposals
 
 
 def show(proposal: Proposal, arguments: dict[str, Any]) -> None:
@@ -75,6 +75,12 @@ def command_reject(config: Config, proposal_id: str) -> int:
     return 0
 
 
+def command_prune(config: Config) -> int:
+    archived = archive_finished(config)
+    logger.info("Archived {} proposal(s) to {}", len(archived), config.proposals_dir / ARCHIVE_DIRECTORY)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = configargparse.ArgumentParser(description=__doc__)
     add_config_argument(parser)
@@ -84,6 +90,7 @@ def main(argv: list[str] | None = None) -> int:
     approve_parser.add_argument("proposal_id")
     reject_parser = commands.add_parser("reject")
     reject_parser.add_argument("proposal_id")
+    commands.add_parser("prune", help="Move finished and expired proposals into the archive directory")
     args = parser.parse_args(argv)
     try:
         config = load_config(args.config)
@@ -91,6 +98,8 @@ def main(argv: list[str] | None = None) -> int:
             return command_list(config)
         if args.command == "approve":
             return command_approve(config, args.proposal_id)
+        if args.command == "prune":
+            return command_prune(config)
         return command_reject(config, args.proposal_id)
     except (OSError, ProposalError) as error:
         logger.error("{}", error)

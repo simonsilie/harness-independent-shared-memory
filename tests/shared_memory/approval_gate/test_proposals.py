@@ -8,7 +8,9 @@ import pytest
 from shared_memory.approval_gate import ProposalError, cli
 from shared_memory.approval_gate.config import Config
 from shared_memory.approval_gate.proposals import (
+    ARCHIVE_DIRECTORY,
     Proposal,
+    archive_finished,
     audit,
     create_or_reuse,
     expired,
@@ -167,3 +169,25 @@ def test_integration_proposal_refuses_unconditional_overwrite(tmp_path, native):
     config = make_config(tmp_path, native[0])
     with pytest.raises(ProposalError, match="expected_checksum"):
         create_or_reuse(config, {"content": DURABLE, "project": "personal", "overwrite": True}, LISTING)
+
+
+def test_prune_archives_finished_and_expired_proposals(tmp_path) -> None:
+    config = make_config(tmp_path, ["unused"])
+    now = datetime(2030, 1, 1, tzinfo=timezone.utc)
+    statuses = {}
+    for index, status in enumerate(["pending", "approved", "rejected", "refused", "applying", "outcome_unknown"]):
+        args = {"content": DURABLE, "project": "personal", "identifier": f"note-{index}.md"}
+        proposal, _ = create_or_reuse(config, args, LISTING, now=now)
+        save_proposal(config, proposal.model_copy(update={"status": status}))
+        statuses[proposal.id] = status
+    expired_args = {"content": DURABLE, "project": "personal", "identifier": "old.md"}
+    stale, _ = create_or_reuse(config, expired_args, LISTING, now=now - timedelta(hours=config.ttl_hours))
+
+    archived = archive_finished(config, now=now)
+
+    finished = {id for id, status in statuses.items() if status in {"approved", "rejected", "refused"}}
+    assert set(archived) == finished | {stale.id}
+    assert {p.id for p in list_proposals(config)} == set(statuses) - finished
+    assert {path.stem for path in (config.proposals_dir / ARCHIVE_DIRECTORY).glob("*.json")} == set(archived)
+    events = [json.loads(line) for line in config.audit_log.read_text().splitlines()]
+    assert {e["proposal_id"] for e in events if e["event"] == "proposal_archived"} == set(archived)
