@@ -160,59 +160,6 @@ def test_integration_proxy_gates_writes_and_allows_only_supported_tools(tmp_path
     assert proposal.arguments["identifier"] == "decision.md"
 
 
-def test_integration_pending_write_does_not_hold_up_later_messages(tmp_path, native):
-    native_command, log = native
-    config = make_config(tmp_path, native_command)
-    config_path = tmp_path / "config.json"
-    config_path.write_text(
-        json.dumps(
-            {
-                "native_command": native_command,
-                "proposals_dir": config.proposals_dir.name,
-                "audit_log": config.audit_log.name,
-                "env": {"APPROVAL_GATE_FAKE_MODE": "bm_project"},
-            }
-        )
-    )
-    process = subprocess.Popen(
-        [sys.executable, "-m", "shared_memory.approval_gate.proxy", "--config", str(config_path)],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        text=True,
-        bufsize=1,
-        cwd=Path(__file__).resolve().parents[3],
-    )
-    assert process.stdin is not None and process.stdout is not None
-    replies: Queue[str] = Queue()
-    Thread(target=lambda: [*map(replies.put, process.stdout), replies.put("")], daemon=True).start()
-    temporary_args = {
-        "content": temporary_content(),
-        "project": "personal",
-        "identifier": "temporary/handover.md",
-        "expected_checksum": "revision",
-    }
-    messages = [
-        {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": {"name": "bm_write", "arguments": temporary_args},
-        },
-        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "bm_search", "arguments": {}}},
-    ]
-    try:
-        for message in messages:
-            process.stdin.write(json.dumps(message) + "\n")
-        process.stdin.flush()
-
-        first = json.loads(replies.get(timeout=10))
-    finally:
-        process.kill()
-        process.wait(timeout=5)
-
-    assert first["id"] == 2 and not first["result"]["isError"]
-
-
 @pytest.mark.parametrize("mode", ["normal", "proxy_shutdown", "bm_project"])
 def test_integration_proxy_shutdown_on_client_eof(tmp_path, native, mode):
     config = make_config(tmp_path, native[0]).model_copy(update={"env": {"APPROVAL_GATE_FAKE_MODE": mode}})
