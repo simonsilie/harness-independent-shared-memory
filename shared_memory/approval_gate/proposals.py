@@ -9,12 +9,41 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, Literal
+
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from . import ProposalError
 from .config import Config
 from .native import warn
-from .writes import ProjectListing, effective_metadata, pin_durable_target
+from .writes import ProjectListing, ToolArguments, effective_metadata, pin_durable_target
+
+type ProposalStatus = Literal[
+    "pending", "applying", "approved", "rejected", "refused", "outcome_unknown", "closed_by_recovery"
+]
+
+
+class Proposal(BaseModel):
+    """A durable write bound to the owner's decision, stored as ``<id>.json`` in the proposals directory."""
+
+    # Strict so a damaged file is refused instead of coerced into an approvable write.
+    # Unknown fields are kept rather than dropped, so a re-save never loses approval evidence.
+    model_config = ConfigDict(strict=True, validate_assignment=True, extra="allow")
+
+    id: str
+    status: ProposalStatus
+    created_at: str
+    expires_at: str
+    project: str
+    # Proposals from before project pinning lack it; approval asks for resubmission.
+    project_external_id: str | None = None
+    content: str
+    content_hash: str
+    source: str | None
+    arguments: ToolArguments
+    approved_at: str | None = None
+    closed_from_status: str | None = None
+    closed_at: str | None = None
 
 
 def prepare(config: Config) -> None:
@@ -57,12 +86,13 @@ def _proposal_path(config: Config, proposal_id: str) -> Path:
     return config.proposals_dir / f"{proposal_id}.json"
 
 
-def save_proposal(config: Config, proposal: dict[str, Any]) -> None:
-    path = _proposal_path(config, proposal["id"])
+def save_proposal(config: Config, proposal: Proposal) -> None:
+    path = _proposal_path(config, proposal.id)
     handle, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=config.proposals_dir)
     try:
         with os.fdopen(handle, "w") as stream:
-            json.dump(proposal, stream, indent=2, sort_keys=True)
+            # Unset optional fields stay absent so the stored JSON keeps only what was recorded.
+            json.dump(proposal.model_dump(mode="json", exclude_unset=True), stream, indent=2, sort_keys=True)
             stream.write("\n")
         Path(temporary).chmod(0o600)
         Path(temporary).replace(path)
@@ -71,20 +101,17 @@ def save_proposal(config: Config, proposal: dict[str, Any]) -> None:
         raise
 
 
-def load_proposal(config: Config, proposal_id: str) -> dict[str, Any]:
+def load_proposal(config: Config, proposal_id: str) -> Proposal:
     path = _proposal_path(config, proposal_id)
     try:
-        proposal = json.loads(path.read_text())
+        return Proposal.model_validate_json(path.read_text())
     except FileNotFoundError as error:
         raise ProposalError(f"Unknown proposal: {proposal_id}") from error
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+    except (OSError, UnicodeDecodeError, ValidationError) as error:
         raise ProposalError(f"Unreadable proposal {proposal_id}: {error}") from error
-    if not isinstance(proposal, dict):
-        raise ProposalError(f"Unreadable proposal {proposal_id}: not a JSON object")
-    return proposal
 
 
-def list_proposals(config: Config) -> list[dict[str, Any]]:
+def list_proposals(config: Config) -> list[Proposal]:
     proposals = []
     for path in sorted(config.proposals_dir.glob("*.json")):
         try:
@@ -95,17 +122,18 @@ def list_proposals(config: Config) -> list[dict[str, Any]]:
     return proposals
 
 
-def expired(proposal: dict[str, Any], *, now: datetime | None = None) -> bool:
+def expired(proposal: Proposal, *, now: datetime | None = None) -> bool:
+    # The expiry stays a string so a proposal with a damaged one is still listed, as INVALID.
     try:
-        deadline = datetime.fromisoformat(proposal["expires_at"].replace("Z", "+00:00"))
-    except (KeyError, AttributeError, ValueError) as error:
-        raise ProposalError(f"Proposal {proposal.get('id')} has an invalid expiry: {error}") from error
+        deadline = datetime.fromisoformat(proposal.expires_at.replace("Z", "+00:00"))
+    except ValueError as error:
+        raise ProposalError(f"Proposal {proposal.id} has an invalid expiry: {error}") from error
     return (now or datetime.now(timezone.utc)) >= deadline
 
 
 def create_or_reuse(
-    config: Config, arguments: dict[str, Any], listing: ProjectListing, *, now: datetime | None = None
-) -> tuple[dict[str, Any], bool]:
+    config: Config, arguments: ToolArguments, listing: ProjectListing, *, now: datetime | None = None
+) -> tuple[Proposal, bool]:
     """Bind a durable write to a proposal, reusing an identical open one."""
     content = arguments.get("content")
     if not isinstance(content, str):
@@ -118,9 +146,9 @@ def create_or_reuse(
         current_time = now or datetime.now(timezone.utc)
         for proposal in list_proposals(config):
             if (
-                proposal.get("status") == "pending"
-                and proposal.get("project_external_id") == arguments["project"]
-                and json.dumps(proposal.get("arguments"), sort_keys=True) == payload
+                proposal.status == "pending"
+                and proposal.project_external_id == arguments["project"]
+                and json.dumps(proposal.arguments, sort_keys=True) == payload
             ):
                 try:
                     if not expired(proposal, now=current_time):
@@ -128,29 +156,29 @@ def create_or_reuse(
                 except ProposalError as error:
                     warn(f"Not reusing proposal: {error}")
         expires = current_time + timedelta(hours=config.ttl_hours)
-        proposal = {
-            "id": uuid.uuid4().hex,
-            "status": "pending",
-            "created_at": utc_now(current_time),
-            "expires_at": utc_now(expires),
-            "project": project,
-            "project_external_id": arguments["project"],
-            "content": content,
-            "content_hash": digest,
-            "source": None if source is None else str(source),
-            "arguments": arguments,
-        }
+        proposal = Proposal(
+            id=uuid.uuid4().hex,
+            status="pending",
+            created_at=utc_now(current_time),
+            expires_at=utc_now(expires),
+            project=project,
+            project_external_id=arguments["project"],
+            content=content,
+            content_hash=digest,
+            source=None if source is None else str(source),
+            arguments=arguments,
+        )
         save_proposal(config, proposal)
         try:
             audit(
                 config,
                 "proposal_created",
-                proposal_id=proposal["id"],
+                proposal_id=proposal.id,
                 project=project,
                 content_hash=digest,
-                source=proposal["source"],
+                source=proposal.source,
             )
         except OSError:
-            _proposal_path(config, proposal["id"]).unlink()
+            _proposal_path(config, proposal.id).unlink()
             raise
         return proposal, True

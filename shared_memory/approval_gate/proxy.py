@@ -107,8 +107,8 @@ async def handle_write(
         audit(config, "write_refused", reason=reason, id=request.get("id"))
         return ClientReply(tool_response(request, reason, is_error=True))
     if request.get("id") is None:
-        audit(config, "unidentified_write_refused", proposal_id=proposal["id"])
-        text = f"Proposal {proposal['id']} created; send a request with an id to see it"
+        audit(config, "unidentified_write_refused", proposal_id=proposal.id)
+        text = f"Proposal {proposal.id} created; send a request with an id to see it"
         return ClientReply(tool_response(request, text, is_error=True))
     action = "Created" if created else "Reusing open"
     command = shlex.join(
@@ -119,18 +119,18 @@ async def handle_write(
             "--config",
             str(config_path.resolve()),
             "approve",
-            proposal["id"],
+            proposal.id,
         ]
     )
     checkout = shlex.quote(str(Path(__file__).resolve().parents[2]))
     text = (
-        f"{action} approval proposal {proposal['id']}. "
+        f"{action} approval proposal {proposal.id}. "
         "Nothing was written. Present this proposal to the owner; "
-        f"project: {proposal['project']}; expires: {proposal['expires_at']}; "
-        f"content hash: {proposal['content_hash']}. "
+        f"project: {proposal.project}; expires: {proposal.expires_at}; "
+        f"content hash: {proposal.content_hash}. "
         f"Owner approval command: (cd {checkout} && {command})"
     )
-    return ClientReply(tool_response(request, text, proposal_id=proposal["id"]))
+    return ClientReply(tool_response(request, text, proposal_id=proposal.id))
 
 
 async def _run_proxy(config: Config, config_path: Path) -> int:

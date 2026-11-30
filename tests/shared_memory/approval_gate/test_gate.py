@@ -17,6 +17,7 @@ from shared_memory.approval_gate import ProposalError, cli, proxy
 from shared_memory.approval_gate import native as native_transport
 from shared_memory.approval_gate.config import Config
 from shared_memory.approval_gate.proposals import (
+    Proposal,
     audit,
     create_or_reuse,
     expired,
@@ -326,7 +327,7 @@ def test_integration_dedupe_matches_the_exact_write(tmp_path, native):
     first, created = create_or_reuse(config, args, LISTING)
     second, reused = create_or_reuse(config, args, LISTING)
     assert created and not reused
-    assert first["id"] == second["id"]
+    assert first.id == second.id
     for change in (
         {"identifier": "other.md"},
         {"project": "alpha"},
@@ -334,9 +335,9 @@ def test_integration_dedupe_matches_the_exact_write(tmp_path, native):
         {"expected_checksum": "another revision"},
     ):
         distinct, created = create_or_reuse(config, args | change, LISTING)
-        assert created and distinct["id"] != first["id"]
-    assert first["source"] == "session 42"
-    assert first["content_hash"]
+        assert created and distinct.id != first.id
+    assert first.source == "session 42"
+    assert first.content_hash
 
 
 def test_integration_concurrent_identical_writes_share_one_proposal(tmp_path, native):
@@ -349,7 +350,7 @@ def test_integration_concurrent_identical_writes_share_one_proposal(tmp_path, na
 
     def create():
         try:
-            ids.append(create_or_reuse(config, args, LISTING)[0]["id"])
+            ids.append(create_or_reuse(config, args, LISTING)[0].id)
         except Exception as error:  # noqa: BLE001 - collected for assertion
             errors.append(error)
 
@@ -373,12 +374,24 @@ def test_integration_expired_proposals_are_not_reused(tmp_path, native):
     fresh, created = create_or_reuse(config, args, LISTING, now=deadline)
 
     assert expired(proposal, now=deadline)
-    assert created and fresh["id"] != proposal["id"]
+    assert created and fresh.id != proposal.id
 
 
 def test_invalid_expiry_is_reported():
     with pytest.raises(ProposalError, match="invalid expiry"):
-        expired({"id": "broken"})
+        expired(
+            Proposal(
+                id="broken",
+                status="pending",
+                created_at=STAMP,
+                expires_at="never",
+                project="personal",
+                content=DURABLE,
+                content_hash="unused",
+                source=None,
+                arguments={},
+            )
+        )
 
 
 @pytest.mark.parametrize("damage", ["{not json", "[]", b"\xff"])
@@ -399,13 +412,13 @@ def test_pending_proposal_with_invalid_expiry_is_not_reused(tmp_path, capsys) ->
     config = make_config(tmp_path, ["unused"])
     args = {"content": DURABLE, "project": "personal", "identifier": "decision.md"}
     proposal, _ = create_or_reuse(config, args, LISTING)
-    save_proposal(config, {**proposal, "expires_at": "never"})
+    save_proposal(config, proposal.model_copy(update={"expires_at": "never"}))
 
     fresh, created = create_or_reuse(config, args, LISTING)
 
-    assert created and fresh["id"] != proposal["id"]
+    assert created and fresh.id != proposal.id
     assert cli.command_list(config) == 0
-    assert f"{proposal['id']}  personal  INVALID" in capsys.readouterr().out
+    assert f"{proposal.id}  personal  INVALID" in capsys.readouterr().out
 
 
 def test_integration_audit_log_is_jsonl(tmp_path, native):
@@ -616,7 +629,7 @@ def test_integration_proxy_gates_writes_and_allows_only_supported_tools(tmp_path
     written = [entry["arguments"] for entry in calls if "call" in entry and entry["call"] == "bm_write"]
     assert written == [temporary_args | {"project": PROJECT_ID, "overwrite": False}]
     (proposal,) = list_proposals(config)
-    assert proposal["arguments"]["identifier"] == "decision.md"
+    assert proposal.arguments["identifier"] == "decision.md"
 
 
 def test_integration_pending_write_does_not_hold_up_later_messages(tmp_path, native):
@@ -752,11 +765,11 @@ def test_integration_approval_reports_a_failed_final_save(tmp_path, native):
     config = make_config(tmp_path, native[0])
     arguments = {"content": DURABLE, "project": "personal", "identifier": "decision.md"}
     proposal, _ = create_or_reuse(config, arguments, LISTING)
-    blocked = config.proposals_dir / f"{proposal['id']}.json"
+    blocked = config.proposals_dir / f"{proposal.id}.json"
     config = config.model_copy(update={"env": {"APPROVAL_GATE_FAKE_BLOCK_PATH": str(blocked)}})
 
     with pytest.raises(ProposalError, match="note was written.*stays applying"):
-        cli.command_approve(config, proposal["id"], confirm=lambda _: True)
+        cli.command_approve(config, proposal.id, confirm=lambda _: True)
 
     assert (tmp_path / "decision.md").read_text() == DURABLE
     events = [json.loads(line)["event"] for line in config.audit_log.read_text().splitlines()]
@@ -789,10 +802,10 @@ def test_integration_owner_cli_approves_exact_arguments_through_native(tmp_path,
     }
     proposal, _ = create_or_reuse(config, arguments, LISTING)
 
-    assert cli.command_approve(config, proposal["id"], confirm=lambda _: True) == 0
+    assert cli.command_approve(config, proposal.id, confirm=lambda _: True) == 0
 
-    stored = load_proposal(config, proposal["id"])
-    assert stored["status"] == "approved" and stored["approved_at"]
+    stored = load_proposal(config, proposal.id)
+    assert stored.status == "approved" and stored.approved_at
     calls = [json.loads(line) for line in log.read_text().splitlines()]
     assert calls[0]["env"] == {
         "UNRELATED_CLIENT_SETTING": None,
@@ -821,17 +834,17 @@ def test_integration_approval_can_be_retried_after_audit_failure(tmp_path, nativ
     config.audit_log.mkdir()
 
     with pytest.raises(ProposalError, match="Could not record approval") as failure:
-        cli.command_approve(config, proposal["id"], confirm=lambda _: True)
+        cli.command_approve(config, proposal.id, confirm=lambda _: True)
 
     assert isinstance(failure.value.__cause__, IsADirectoryError)
-    assert load_proposal(config, proposal["id"])["status"] == "pending"
+    assert load_proposal(config, proposal.id).status == "pending"
     assert not (tmp_path / "decision.md").exists()
 
     config.audit_log.rmdir()
     saved_audit.rename(config.audit_log)
 
-    assert cli.command_approve(config, proposal["id"], confirm=lambda _: True) == 0
-    assert load_proposal(config, proposal["id"])["status"] == "approved"
+    assert cli.command_approve(config, proposal.id, confirm=lambda _: True) == 0
+    assert load_proposal(config, proposal.id).status == "approved"
     assert (tmp_path / "decision.md").read_text() == DURABLE
 
 
@@ -841,10 +854,10 @@ def test_integration_approval_succeeds_when_final_audit_append_fails(tmp_path, n
     arguments = {"content": DURABLE, "project": "personal", "identifier": "decision.md"}
     proposal, _ = create_or_reuse(config, arguments, LISTING)
 
-    assert cli.command_approve(config, proposal["id"], confirm=lambda _: True) == 0
+    assert cli.command_approve(config, proposal.id, confirm=lambda _: True) == 0
 
     assert config.audit_log.is_dir()
-    assert load_proposal(config, proposal["id"])["status"] == "approved"
+    assert load_proposal(config, proposal.id).status == "approved"
     assert (tmp_path / "decision.md").read_text() == DURABLE
 
 
@@ -867,10 +880,10 @@ def test_integration_native_approval_failure(tmp_path, native, monkeypatch, mode
     monkeypatch.setattr(native_transport, "SHUTDOWN_TIMEOUT", 1)
 
     with pytest.raises(ProposalError, match=expected_error):
-        cli.command_approve(config, proposal["id"], confirm=lambda _: True)
+        cli.command_approve(config, proposal.id, confirm=lambda _: True)
 
-    stored = load_proposal(config, proposal["id"])
-    assert stored["status"] == expected_status
+    stored = load_proposal(config, proposal.id)
+    assert stored.status == expected_status
     assert (tmp_path / "decision.md").exists() is (mode in {"bm_write", "stale"})
 
 
@@ -884,12 +897,12 @@ def test_integration_approval_preserves_native_error_when_audit_fails(tmp_path, 
     monkeypatch.setattr(native_transport, "REQUEST_TIMEOUT", 1)
 
     with pytest.raises(ProposalError, match="Check the native store.*Native bm_write timed out") as failure:
-        cli.command_approve(config, proposal["id"], confirm=lambda _: True)
+        cli.command_approve(config, proposal.id, confirm=lambda _: True)
 
     assert "Could not finish recording the failure" in str(failure.value)
     assert "outcome_unknown" in str(failure.value)
     assert isinstance(failure.value.__cause__, ProposalError)
-    assert load_proposal(config, proposal["id"])["status"] == "outcome_unknown"
+    assert load_proposal(config, proposal.id).status == "outcome_unknown"
     assert (tmp_path / "decision.md").read_text() == DURABLE
 
 
@@ -897,39 +910,40 @@ def test_integration_legacy_proposal_without_pinned_project_requires_resubmissio
     config = make_config(tmp_path, native[0])
     arguments = {"content": DURABLE, "project": "personal", "identifier": "decision.md"}
     legacy, _ = create_or_reuse(config, arguments, LISTING)
-    del legacy["project_external_id"]
-    legacy["arguments"]["project"] = "personal"
-    save_proposal(config, legacy)
+    stored = legacy.model_dump(mode="json", exclude_unset=True)
+    del stored["project_external_id"]
+    stored["arguments"]["project"] = "personal"
+    (config.proposals_dir / f"{legacy.id}.json").write_text(json.dumps(stored))
 
     with pytest.raises(ProposalError, match="no pinned project UUID"):
-        cli.command_approve(config, legacy["id"], confirm=lambda _: True)
+        cli.command_approve(config, legacy.id, confirm=lambda _: True)
 
     proposal, created = create_or_reuse(config, arguments, LISTING)
-    assert created and proposal["id"] != legacy["id"]
-    assert proposal["arguments"]["project"] == PROJECT_ID
+    assert created and proposal.id != legacy.id
+    assert proposal.arguments["project"] == PROJECT_ID
 
 
 def test_integration_owner_cli_rejects_and_keeps_proposal(tmp_path, native):
     config = make_config(tmp_path, native[0])
     proposal, _ = create_or_reuse(config, {"content": DURABLE, "project": "personal"}, LISTING)
-    assert cli.command_reject(config, proposal["id"]) == 0
-    assert load_proposal(config, proposal["id"])["status"] == "rejected"
+    assert cli.command_reject(config, proposal.id) == 0
+    assert load_proposal(config, proposal.id).status == "rejected"
     with pytest.raises(ProposalError, match="already rejected"):
-        cli.command_approve(config, proposal["id"])
+        cli.command_approve(config, proposal.id)
 
 
 @pytest.mark.parametrize("change", ["reject", "expire", "approve"])
 def test_integration_owner_cli_rechecks_proposal_after_confirmation(tmp_path, native, change):
     config = make_config(tmp_path, native[0])
     arguments = {"content": DURABLE, "project": "personal", "identifier": "decision.md"}
-    proposal_id = create_or_reuse(config, arguments, LISTING)[0]["id"]
+    proposal_id = create_or_reuse(config, arguments, LISTING)[0].id
 
     def confirm(_prompt):
         if change == "reject":
             cli.command_reject(config, proposal_id)
         elif change == "expire":
             proposal = load_proposal(config, proposal_id)
-            proposal["expires_at"] = "2026-01-01T00:00:00Z"
+            proposal.expires_at = "2026-01-01T00:00:00Z"
             save_proposal(config, proposal)
         else:
             assert cli.command_approve(config, proposal_id, confirm=lambda _: True) == 0
@@ -945,7 +959,7 @@ def test_integration_owner_cli_rechecks_proposal_after_confirmation(tmp_path, na
 def test_integration_approval_requires_a_terminal(tmp_path, native, capsys, monkeypatch):
     config = make_config(tmp_path, native[0])
     arguments = {"content": DURABLE, "project": "personal", "identifier": "other.md", "expected_checksum": "revision"}
-    proposal_id = create_or_reuse(config, arguments, LISTING)[0]["id"]
+    proposal_id = create_or_reuse(config, arguments, LISTING)[0].id
     monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
 
     with pytest.raises(ProposalError, match="interactive terminal"):
