@@ -38,8 +38,8 @@ so tests do not depend on source and test files sharing a directory.
 
 - Name integration test files `test_*_integration.py`. In mixed suites, prefix individual integration test names with `test_integration_`.
 - The repository's `tests/conftest.py` applies the `integration` marker to these names, including tests written with the standard library's `unittest`.
-- Run isolated unit tests with `uv run --locked pytest -m "not integration"` and integration tests with `uv run --locked pytest -m integration`.
-- Run both suites with `uv run --locked pytest`.
+- Run isolated unit tests with `uv run --locked pytest -m "not integration"` and integration tests with `uv run --locked pytest -m integration -n auto`.
+- Run both suites with `uv run --locked pytest -n auto`. Integration tests start real Basic Memory processes, so parallel workers cut the run from minutes to seconds; unit tests alone are faster without workers.
 
 ## Required checks
 

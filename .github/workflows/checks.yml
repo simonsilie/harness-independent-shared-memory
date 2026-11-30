@@ -38,4 +38,4 @@ jobs:
       - name: Unit tests
         run: uv run --locked pytest -m "not integration"
       - name: Integration tests
-        run: uv run --locked pytest -m integration
+        run: uv run --locked pytest -m integration -n auto
