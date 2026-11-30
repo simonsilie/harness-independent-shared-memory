@@ -2,10 +2,12 @@
 
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
 import configargparse
+from loguru import logger
 
 from . import backup, export, restore
 
@@ -94,17 +96,21 @@ def main() -> None:
     destination = args.destination or args.configured_destination
     if source is None or destination is None:
         parser.error("source and destination are required")
-    if args.operation == "backup":
-        backup(
-            source,
-            destination,
-            approval_config=args.approval_config,
-            use_default_approval_config=args.use_default_approval_config,
-        )
-    elif args.operation == "restore":
-        restore(source, destination, expected_manifest_digest=args.expected_manifest_digest)
-    else:
-        export(source, destination)
+    try:
+        if args.operation == "backup":
+            backup(
+                source,
+                destination,
+                approval_config=args.approval_config,
+                use_default_approval_config=args.use_default_approval_config,
+            )
+        elif args.operation == "restore":
+            restore(source, destination, expected_manifest_digest=args.expected_manifest_digest)
+        else:
+            export(source, destination)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        logger.error("{} failed: {}", args.operation, error)
+        raise SystemExit(1) from None
     sys.stdout.write(f"{destination}\n")
 
 
