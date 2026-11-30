@@ -89,7 +89,9 @@ Restore closes each valid `pending` proposal as `closed_by_recovery` and records
 `closed_from_status` and `closed_at`. The approval CLI accepts only `pending`, so a recovered proposal
 cannot be approved. Proposals in `applying` or `outcome_unknown` keep that status
 and also cannot be approved; check the restored store before submitting the write
-again. Approved, rejected, refused and closed proposals remain as history. If a
+again. Approved, rejected, refused and closed proposals remain as history until
+the owner runs the approval CLI's `prune` command, which moves them and expired
+pending proposals into `approvals/archive/`. Snapshots include that directory. If a
 write is still wanted after recovery, submit a new proposal.
 
 The gate configuration is outside the snapshot. During activation, point it at

@@ -810,3 +810,16 @@ def test_cli_restore_accepts_expected_manifest_digest(store, tmp_path, monkeypat
         os.umask(original_umask)
 
     assert (target / "manifest.json").exists()
+
+
+def test_cli_exits_cleanly_when_an_operation_is_refused(store, tmp_path, monkeypatch):
+    from shared_memory.ops.__main__ import main
+
+    destination = tmp_path / "exists"
+    destination.mkdir()
+    monkeypatch.setattr("sys.argv", ["memory-ops", "backup", str(store), str(destination)])
+
+    with pytest.raises(SystemExit) as exit_info:
+        main()
+
+    assert exit_info.value.code == 1

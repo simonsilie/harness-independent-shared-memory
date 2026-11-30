@@ -195,3 +195,29 @@ def create_or_reuse(
             _proposal_path(config, proposal.id).unlink()
             raise
         return proposal, True
+
+
+ARCHIVE_DIRECTORY = "archive"
+# Proposals in applying or outcome_unknown stay visible until the owner has checked the store.
+FINISHED: frozenset[ProposalStatus] = frozenset({"approved", "rejected", "refused", "closed_by_recovery"})
+
+
+def archive_finished(config: Config, *, now: datetime | None = None) -> list[str]:
+    """Move finished and expired pending proposals out of the directory that every durable write scans."""
+    archive = config.proposals_dir / ARCHIVE_DIRECTORY
+    archived = []
+    with proposal_lock(config):
+        for proposal in list_proposals(config):
+            try:
+                if proposal.status not in FINISHED and not (
+                    proposal.status == "pending" and expired(proposal, now=now)
+                ):
+                    continue
+            except ProposalError as error:
+                warn(f"Not archiving: {error}")
+                continue
+            archive.mkdir(mode=0o700, exist_ok=True)
+            _proposal_path(config, proposal.id).rename(archive / f"{proposal.id}.json")
+            audit(config, "proposal_archived", proposal_id=proposal.id, status=proposal.status)
+            archived.append(proposal.id)
+    return archived

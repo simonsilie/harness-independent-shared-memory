@@ -23,6 +23,3 @@ def gate_main(argv: list[str] | None = None) -> int:
     if state is None or not (Path(state).expanduser() / "config.json").is_file():
         parser.error(f"Shared memory is not configured at {state}")
     return run_proxy(config, args.config)
-
-
-mcp_main = gate_main

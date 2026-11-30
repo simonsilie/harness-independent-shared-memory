@@ -18,7 +18,6 @@ dependencies = [
 
 [project.scripts]
 memory-ops = "shared_memory.ops.__main__:main"
-shared-memory-mcp = "shared_memory.approval_gate.launch:mcp_main"
 shared-memory-approval-gate = "shared_memory.approval_gate.launch:gate_main"
 
 [dependency-groups]

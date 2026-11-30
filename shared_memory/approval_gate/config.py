@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import configargparse
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
 
 from . import ProposalError
 
@@ -41,7 +41,8 @@ def load_config(path: Path) -> Config:
     path = path.resolve()
     try:
         config = Config.model_validate(json.loads(path.read_text()))
-    except ValidationError as error:
+    # Covers malformed JSON as well as pydantic's ValidationError, both ValueError subclasses.
+    except ValueError as error:
         raise ProposalError(f"Invalid config {path}: {error}") from error
     executable, *args = config.native_command
     return config.model_copy(
