@@ -56,18 +56,8 @@ def main() -> None:
         ("export", "Export every configured project as portable OKF bundles"),
     ):
         command = commands.add_parser(name, help=help_text)
-        command.add_argument("source", type=Path, nargs="?")
-        command.add_argument("destination", type=Path, nargs="?")
-        command.add_argument(
-            "--source", dest="configured_source", type=Path, metavar="PATH", env_var="SHARED_MEMORY_OPS_SOURCE"
-        )
-        command.add_argument(
-            "--destination",
-            dest="configured_destination",
-            type=Path,
-            metavar="PATH",
-            env_var="SHARED_MEMORY_OPS_DESTINATION",
-        )
+        command.add_argument("source", type=Path)
+        command.add_argument("destination", type=Path)
         if name == "backup":
             command.add_argument(
                 "--approval-config",
@@ -92,10 +82,7 @@ def main() -> None:
     if args.operation == "init":
         init_store()
         return
-    source = args.source or args.configured_source
-    destination = args.destination or args.configured_destination
-    if source is None or destination is None:
-        parser.error("source and destination are required")
+    source, destination = args.source, args.destination
     try:
         if args.operation == "backup":
             backup(
