@@ -83,11 +83,13 @@ def proxy(store, tmp_path):
     return root, config, parameters
 
 
-@pytest.mark.parametrize("launcher", ["shared-memory-approval-gate", "shared-memory-mcp"])
-def test_launchers_reserve_project_creation_for_the_operator(proxy, launcher):
+def test_launcher_reserves_project_creation_for_the_operator(proxy):
     root, config, parameters = proxy
     parameters = parameters.model_copy(
-        update={"command": str(Path(sys.executable).with_name(launcher)), "args": parameters.args[-2:]}
+        update={
+            "command": str(Path(sys.executable).with_name("shared-memory-approval-gate")),
+            "args": parameters.args[-2:],
+        }
     )
     target = root / "notes/new-project"
     state_config = root / "state/config.json"

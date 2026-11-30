@@ -64,18 +64,17 @@ def test_launch_requires_a_configured_store(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(launch, "run_proxy", pytest.fail)
 
     with pytest.raises(SystemExit):
-        launch.mcp_main(["--config", str(path)])
+        launch.gate_main(["--config", str(path)])
 
     assert "Shared memory is not configured" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("entry_point", ["gate_main", "mcp_main"])
-def test_launch_passes_configured_store_to_the_proxy(tmp_path, state, monkeypatch, keep_umask, entry_point):
+def test_launch_passes_configured_store_to_the_proxy(tmp_path, state, monkeypatch, keep_umask):
     path = write_config(tmp_path, {"BASIC_MEMORY_CONFIG_DIR": str(state)})
     calls = []
     monkeypatch.setattr(launch, "run_proxy", lambda config, config_path: calls.append((config, config_path)) or 0)
 
-    assert getattr(launch, entry_point)(["--config", str(path)]) == 0
+    assert launch.gate_main(["--config", str(path)]) == 0
 
     ((config, config_path),) = calls
     assert config_path == path

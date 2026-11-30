@@ -22,12 +22,12 @@ returns the expected projects. To verify the gate, propose a synthetic durable
 note in a disposable project. Check that the client receives a proposal and the
 note is absent while approval is pending.
 
-## Launchers
+## Launcher
 
-`uv sync --locked` installs two commands into the checkout's `.venv/bin`.
-`shared-memory-approval-gate` starts the gate in front of the native server and
-requires terminal approval for durable writes. The snippet generator uses it.
-`shared-memory-mcp` is an alias for the same gate. The launcher reads
+`uv sync --locked` installs `shared-memory-approval-gate` into the checkout's
+`.venv/bin`. It starts the gate in front of the native server and requires
+terminal approval for durable writes. The snippet generator uses it. The
+launcher reads
 `shared_memory/approval_gate/config.json` or the file given with `--config` or
 `SHARED_MEMORY_APPROVAL_CONFIG`. It sets private file permissions and requires
 an existing store configuration. It enforces local routing and
