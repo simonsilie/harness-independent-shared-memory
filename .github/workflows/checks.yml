@@ -38,4 +38,5 @@ jobs:
       - name: Unit tests
         run: uv run --locked pytest -m "not integration"
       - name: Integration tests
-        run: uv run --locked pytest -m integration
+        # The tests mostly wait on Basic Memory startup, so four workers beat the runner's two cores.
+        run: uv run --locked pytest -m integration -n 4
