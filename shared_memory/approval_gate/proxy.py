@@ -62,6 +62,33 @@ class NativeRequest:
     message: dict[str, Any]
 
 
+@dataclass(frozen=True)
+class GatedWrite:
+    """A single bm_write call the gate must check before anything reaches the native server."""
+
+    message: dict[str, Any]
+
+
+def route(message: dict[str, Any], *, batched: bool) -> ClientReply | NativeRequest | GatedWrite:
+    """Decide where one client message goes, without performing any I/O."""
+    if message.get("method") != "tools/call":
+        return NativeRequest(message)
+    params = message.get("params")
+    if not isinstance(params, dict) or params.get("name") not in ALLOWED_TOOLS:
+        return ClientReply(tool_response(message, "Tool is not allowed by the approval gate", is_error=True))
+    name = params["name"]
+    # Basic Memory 1.0.0 also creates projects through bm_project.
+    if name == "bm_project":
+        arguments = params.get("arguments")
+        if not isinstance(arguments, dict) or arguments.get("command") not in ("list", "recent"):
+            return ClientReply(tool_response(message, "bm_project only allows list and recent", is_error=True))
+    if name != "bm_write":
+        return NativeRequest(message)
+    if batched:
+        return ClientReply(tool_response(message, "Batched bm_write calls are not allowed", is_error=True))
+    return GatedWrite(message)
+
+
 async def handle_write(
     request: dict[str, Any], config: Config, config_path: Path, call_native: NativeCall
 ) -> ClientReply | NativeRequest:
@@ -160,29 +187,15 @@ async def _run_proxy(config: Config, config_path: Path) -> int:
                 for message in payload if batch else [payload]:
                     if not isinstance(message, dict):
                         continue
-                    if message.get("method") != "tools/call":
-                        await client.send(message)
-                        continue
-                    params = message.get("params")
-                    if not isinstance(params, dict) or params.get("name") not in ALLOWED_TOOLS:
-                        await emit(tool_response(message, "Tool is not allowed by the approval gate", is_error=True))
-                        continue
-                    name = params["name"]
-                    # Basic Memory 1.0.0 also creates projects through bm_project.
-                    if name == "bm_project":
-                        arguments = params.get("arguments")
-                        if not isinstance(arguments, dict) or arguments.get("command") not in ("list", "recent"):
-                            await emit(tool_response(message, "bm_project only allows list and recent", is_error=True))
-                            continue
-                    if name != "bm_write":
-                        await client.send(message)
-                        continue
-                    if batch:
-                        await emit(tool_response(message, "Batched bm_write calls are not allowed", is_error=True))
-                        continue
-                    task = asyncio.create_task(relay_write(message))
-                    writes.add(task)
-                    task.add_done_callback(writes.discard)
+                    match route(message, batched=batch):
+                        case ClientReply(response):
+                            await emit(response)
+                        case NativeRequest(request):
+                            await client.send(request)
+                        case GatedWrite(request):
+                            task = asyncio.create_task(relay_write(request))
+                            writes.add(task)
+                            task.add_done_callback(writes.discard)
         except (ValueError, OSError) as error:
             warn(f"Client-to-native relay stopped: {error}")
 
