@@ -13,9 +13,8 @@ from typing import Any, Iterator, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from . import ProposalError
+from . import ProposalError, warn
 from .config import Config
-from .native import warn
 from .writes import ProjectListing, ToolArguments, effective_metadata, pin_durable_target
 
 type ProposalStatus = Literal[

@@ -10,10 +10,8 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from loguru import logger
-
 from ..basic_memory_api import resolve_path_within_root
-from . import ProposalError
+from . import ProposalError, warn
 from .config import Config
 
 # Leave search mode unset by default so Basic Memory can fall back to text.
@@ -62,10 +60,6 @@ class NativePreflightError(ProposalError):
 
 class NativeWriteRefused(ProposalError):
     """The native server confirmed that it did not apply the write."""
-
-
-def warn(message: str) -> None:
-    logger.warning("approval gate: {}", message)
 
 
 def reply_result(reply: dict[str, Any], name: str) -> dict[str, Any]:
